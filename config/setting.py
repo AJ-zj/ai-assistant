@@ -7,6 +7,7 @@ from dotenv import dotenv_values
 
 ENV_FILE = Path(__file__).resolve().parents[1] / ".env"
 DEFAULT_CHAT_MODEL = "deepseek-ai/DeepSeek-V3"
+RECOMMENDED_TOOL_CALLING_MODELS = frozenset({DEFAULT_CHAT_MODEL, "deepseek-chat"})
 DEFAULT_BASE_URL = "https://api.siliconflow.cn/v1"
 DEFAULT_VISION_MODEL = "qwen-vl-max"
 
@@ -33,10 +34,17 @@ DEFAULT_WORKSPACE_MEMORY_PATH = "./db_server/data/STERLET.md"
 WORKSPACE_MEMORY_PATH = get_env("WORKSPACE_MEMORY_PATH") or DEFAULT_WORKSPACE_MEMORY_PATH
 MEDIA_DIR = "./temp/medias"
 TIME_OUT = 60
+MAX_UPLOAD_FILE_BYTES = 50 * 1024 * 1024
 
 
 def mcp_enabled() -> bool:
     return get_env("MCP_ENABLED", "true").lower() not in {"0", "false", "no", "off"}
+
+
+def cors_allow_origins() -> list[str]:
+    defaults = "http://127.0.0.1:6605,http://localhost:6605,http://127.0.0.1:7900"
+    origins = (part.strip() for part in get_env("CORS_ALLOW_ORIGINS", defaults).split(","))
+    return list(dict.fromkeys(origin for origin in origins if origin and "*" not in origin))
 
 
 def auth_required() -> bool:
@@ -55,7 +63,7 @@ def jwt_secret() -> str:
 
 
 def code_sandbox_mode() -> str:
-    return get_env("CODE_SANDBOX_MODE", "local").lower() or "local"
+    return get_env("CODE_SANDBOX_MODE", "disabled").lower() or "disabled"
 
 
 def e2b_api_key() -> str:
@@ -88,6 +96,14 @@ def _public_base_url(value: str) -> str:
     return urlunsplit((url.scheme, url.netloc.rsplit("@", 1)[-1], url.path, "", ""))
 
 
+def tool_calling_warning(model: str | None = None) -> str | None:
+    model = model or get_env("CHAT_MODEL") or DEFAULT_CHAT_MODEL
+    if model in RECOMMENDED_TOOL_CALLING_MODELS:
+        return None
+    return (f"CHAT_MODEL={model} 未列入本项目推荐的工具调用模型。该服务可能无法返回 "
+            f"tool_calls，使用 Agent 工具时建议配置 {DEFAULT_CHAT_MODEL}。")
+
+
 def get_runtime_status() -> dict:
     from tools.tools_select import tools
 
@@ -95,16 +111,13 @@ def get_runtime_status() -> dict:
     url = get_env("SILICONFLOW_BASE_URL", DEFAULT_BASE_URL) or DEFAULT_BASE_URL
     return {
         "model": model,
+        "tool_calling_warning": tool_calling_warning(model),
         "base_url": _public_base_url(url),
         "api_key_configured": bool(get_env("SILICONFLOW_API_KEY")),
         "search": {
             "bocha": {"configured": bool(get_env("BOCHA_API_KEY"))},
             "serpapi": {"configured": bool(get_env("SERPAPI_API_KEY"))},
             "bing": {"configured": True, "requires_api_key": False},
-        },
-        "weather": {
-            "seniverse": {"configured": bool(get_env("SENIVERSE_API_KEY"))},
-            "open_meteo": {"configured": True, "requires_api_key": False},
         },
         "tools": [tool.name for tool in tools],
     }

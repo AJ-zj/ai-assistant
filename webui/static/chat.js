@@ -4,14 +4,11 @@ import {memoryCategoryLabel, retentionLabel} from './memory.js';
 const ALL_SCOPE = ['all'];
 const GENERAL_SCOPE = ':none';
 const ATTACHMENT_PATTERN = /\.(pdf|txt|md|csv|docx|xlsx|xls|png|jpe?g|webp)$/iu;
-const IMAGE_PATTERN = /\.(png|jpe?g|webp)$/iu;
-const MAX_FILE_BYTES = 16 * 1024 * 1024;
-const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
-const MAX_FILES = 10;
-const MAX_UPLOAD_BYTES = 32 * 1024 * 1024 - 65536;
+const MAX_FILE_BYTES = 50 * 1024 * 1024;
+const MAX_FILES = 20;
 const TOOL_ICONS = {
   knowledge_search: 'books', web_search: 'globe', web_fetch: 'globe', code_interpreter: 'code',
-  weather_check: 'cloud', get_time: 'clock',
+  get_time: 'clock',
 };
 
 function sizeLabel(bytes) {
@@ -929,18 +926,14 @@ export function initChat({api, accountFetch, el, icon, openDialog, notify, forma
 
   function collectFiles(event) {
     const rejected = [];
-    let bytes = files.reduce((total, file) => total + file.size, 0);
     for (const file of event.target.files) {
-      const maxBytes = IMAGE_PATTERN.test(file.name) ? MAX_IMAGE_BYTES : MAX_FILE_BYTES;
-      if (!ATTACHMENT_PATTERN.test(file.name) || file.size > maxBytes ||
-          files.length >= MAX_FILES || bytes + file.size > MAX_UPLOAD_BYTES) {
+      if (!ATTACHMENT_PATTERN.test(file.name) || file.size > MAX_FILE_BYTES || files.length >= MAX_FILES) {
         rejected.push(file.name);
       } else if (!files.some(item => item.name === file.name && item.size === file.size && item.lastModified === file.lastModified)) {
         files.push(file);
-        bytes += file.size;
       }
     }
-    if (rejected.length) notify(`无法添加 ${rejected.join('、')}。请选择支持的文件格式。最多 10 个附件，单张图片 10 MiB，单个文档 16 MiB，合计 32 MiB。`, 'error');
+    if (rejected.length) notify(`无法添加 ${rejected.join('、')}。请选择支持的格式，每次最多 20 个附件，每个最大 50 MiB。`, 'error');
     fileInput.value = '';
     drawComposer(true);
   }

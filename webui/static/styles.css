@@ -183,7 +183,6 @@ svg { display: block; inline-size: 20px; block-size: 20px; flex: none; stroke: c
 .prompt-copy > span { color: var(--muted); font-size: 12px; line-height: 1.4; }
 .prompt-blue { --prompt-ink: #285da5; --prompt-surface: #eaf2ff; }
 .prompt-green { --prompt-ink: var(--success); --prompt-surface: var(--success-soft); }
-.prompt-amber { --prompt-ink: var(--warning); --prompt-surface: var(--warning-soft); }
 [data-theme="dark"] .prompt-blue { --prompt-ink: #9bbdff; --prompt-surface: #22354d; }
 
 .composer-dock { flex: none; padding: 8px 24px 12px; }

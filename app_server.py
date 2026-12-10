@@ -4,6 +4,11 @@ from contextlib import asynccontextmanager
 from importlib.util import find_spec
 from pathlib import Path
 
+from utils.logging_config import configure_log_masking
+
+# Protect import-time diagnostics as well as records emitted during requests.
+configure_log_masking()
+
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
@@ -20,8 +25,8 @@ from auth.routes import audit_router, router as auth_router
 from auth.security import IdentityMiddleware, current_identity, owner_id
 from chat.chat_routes import chat_router
 from config.setting import (
-    MEDIA_DIR, allow_registration, auth_required, configure_langsmith, get_env, get_runtime_status,
-    jwt_secret, langsmith_configured, mcp_enabled,
+    MEDIA_DIR, allow_registration, auth_required, configure_langsmith, cors_allow_origins, get_runtime_status,
+    jwt_secret, langsmith_configured, mcp_enabled, tool_calling_warning,
 )
 from db_server.base import connect_db
 from db_server.knowledge_base_repository import list_kb_from_db
@@ -42,8 +47,11 @@ WEBUI_DIR = Path(__file__).resolve().parent / "webui" / "static"
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    configure_log_masking()
     if auth_required():
         jwt_secret()
+    if warning := tool_calling_warning():
+        logger.warning("%s", warning)
     configure_langsmith()
     await run_in_threadpool(migrate_legacy_kbs)
     yield
@@ -70,7 +78,7 @@ async def general_exception_handler(request: Request, exc: Exception):
 app.add_middleware(IdentityMiddleware)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[s.strip() for s in get_env("CORS_ORIGINS").split(",") if s.strip() and s.strip() != "*"],
+    allow_origins=cors_allow_origins(),
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],

@@ -21,7 +21,6 @@ ApprovalMode = Literal["auto", "ask_sensitive", "ask_all"]
 BUILTIN_RISKS = {
     "get_time": "low",
     "knowledge_search": "low",
-    "weather_check": "low",
     "web_search": "low",
     "web_fetch": "low",
     "code_interpreter": "high",

@@ -9,13 +9,8 @@ from pydantic import BaseModel, Field
 from tools.code_interpreter import code_interpreter
 from tools.get_time import get_time
 from tools.knowledge_search import knowledge_search
-from tools.weather_check import weather_check
 from tools.web_fetch import web_fetch_tool
 from tools.web_search import web_search
-
-
-class WeatherInput(BaseModel):
-    city: str = Field(min_length=1, max_length=100, description="城市名")
 
 
 class WebSearchInput(BaseModel):
@@ -39,13 +34,6 @@ class KnowledgeSearchInput(BaseModel):
 
 class GetTimeInput(BaseModel):
     pass
-
-
-def weather_func(city: str):
-    try:
-        return weather_check.lookup(city)
-    except ValueError as exc:
-        raise ToolException(str(exc)) from None
 
 
 def web_search_func(query: str):
@@ -76,10 +64,6 @@ def knowledge_func(
     return content, {"citations": citations}
 
 
-weather_tool = StructuredTool.from_function(
-    func=weather_func, name="weather_check", description="查询指定城市的实时天气",
-    args_schema=WeatherInput, handle_tool_error=True, handle_validation_error=True,
-)
 web_search_tool = StructuredTool.from_function(
     func=web_search_func, name="web_search", description="联网搜索实时信息和可引用的网页证据",
     args_schema=WebSearchInput, response_format="content_and_artifact",
@@ -101,4 +85,4 @@ get_time_tool = StructuredTool.from_function(
     args_schema=GetTimeInput,
 )
 
-tools = [weather_tool, web_search_tool, web_fetch_tool, code_interpreter_tool, knowledge_search_tool, get_time_tool]
+tools = [web_search_tool, web_fetch_tool, code_interpreter_tool, knowledge_search_tool, get_time_tool]

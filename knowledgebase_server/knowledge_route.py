@@ -28,10 +28,10 @@ from db_server.knowledge_base_repository import (
     set_document_acl,
     upsert_kb_document,
 )
+from utils.upload_validation import UploadRoute, validate_upload
 from .loader.load import (
     SUPPORTED_EXTENSIONS,
     data_loader,
-    safe_filename,
     split_documents,
     validate_path_component,
 )
@@ -50,8 +50,9 @@ from .vector_store import (
 )
 
 kb_router = APIRouter(prefix="/knowledgebase", tags=["Knowledge base"])
+upload_router = APIRouter(route_class=UploadRoute)
 Db = Annotated[sqlite3.Connection, Depends(get_db)]
-_MAX_FILE_BYTES = 25 * 1024 * 1024
+_MAX_LEGACY_FILE_BYTES = 25 * 1024 * 1024
 _LOG = logging.getLogger(__name__)
 
 
@@ -228,8 +229,6 @@ def _copy_upload(source: BinaryIO, destination: Path) -> tuple[int, str]:
     with destination.open("wb") as output:
         while block := source.read(1024 * 1024):
             size += len(block)
-            if size > _MAX_FILE_BYTES:
-                raise HTTPException(status_code=413, detail="单个文件不能超过 25 MiB")
             digest.update(block)
             output.write(block)
     return size, digest.hexdigest()
@@ -292,7 +291,7 @@ def _persist_upload(
                 raise
 
 
-@kb_router.post("/upload_docs")
+@upload_router.post("/upload_docs")
 def upload_docs(
     db: Db,
     files: Annotated[list[UploadFile], File()],
@@ -308,14 +307,7 @@ def upload_docs(
         raise HTTPException(status_code=422, detail="文档权限必须是用户 ID 数组") from exc
     if overlap >= chunk_size:
         raise HTTPException(status_code=422, detail="重叠长度必须小于切片长度")
-    try:
-        filenames = [safe_filename(file.filename or "") for file in files]
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    for filename in filenames:
-        extension = Path(filename).suffix.lower()
-        if extension not in SUPPORTED_EXTENSIONS:
-            raise HTTPException(status_code=400, detail=f"不支持的文件类型：{extension}")
+    filenames = [validate_upload(file) for file in files]
 
     staging_root = safe_child_path(FILE_STORAGE_DIR, current_owner())
     staging_root.mkdir(parents=True, exist_ok=True)
@@ -340,6 +332,9 @@ def upload_docs(
         "success_files": success_files,
         "failed_files": failed_files,
     }
+
+
+kb_router.include_router(upload_router)
 
 
 @kb_router.post("/delete_docs")
@@ -417,7 +412,7 @@ def migrate_legacy_kbs() -> None:
                     if get_kb_document(db, name, path.name) is not None:
                         continue
                     original = path.stat()
-                    if original.st_size > _MAX_FILE_BYTES:
+                    if original.st_size > _MAX_LEGACY_FILE_BYTES:
                         continue
                     with path.open("rb") as source:
                         digest = hashlib.file_digest(source, "sha256").hexdigest()

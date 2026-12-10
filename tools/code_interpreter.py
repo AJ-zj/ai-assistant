@@ -175,6 +175,12 @@ class CodeInterpreter:
         return "\n".join(filter(None, output)), True
 
     def execute(self, code: str) -> tuple[str, list[dict], bool]:
+        configured = code_sandbox_mode()
+        mode = self._mode or configured
+        if "disabled" in (configured, mode):
+            return "代码解释器已禁用（CODE_SANDBOX_MODE=disabled）。", [], False
+        if configured not in {"local", "e2b"} or mode not in {"local", "e2b"}:
+            return "CODE_SANDBOX_MODE 只支持 disabled、local 或 e2b。", [], False
         code = code.strip()
         fenced = re.fullmatch(r"(?is)\x60{3}(?:python|py)?[ \t]*\r?\n(.*?)\r?\n\x60{3}", code)
         if fenced:
@@ -187,13 +193,10 @@ class CodeInterpreter:
         try:
             with TemporaryDirectory(prefix="sterlet-python-") as directory:
                 workspace = Path(directory)
-                mode = code_sandbox_mode() if self._mode is None else self._mode
                 if mode == "local":
                     output, ok = self._run_local(code, workspace)
-                elif mode == "e2b":
-                    output, ok = self._run_e2b(code, workspace)
                 else:
-                    return "CODE_SANDBOX_MODE 只支持 local 或 e2b。", [], False
+                    output, ok = self._run_e2b(code, workspace)
 
                 output = output.replace("[MEDIA_IMAGE:", "[MEDIA_IMAGE：")
                 if len(output) > MAX_OUTPUT_LENGTH:

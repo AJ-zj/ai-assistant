@@ -1,5 +1,6 @@
 const FILE_TYPES = ".pdf,.txt,.md,.csv,.docx,.xlsx,.xls";
-const MAX_FILE_SIZE = 25 * 1024 ** 2;
+const MAX_FILE_SIZE = 50 * 1024 ** 2;
+const MAX_FILES = 20;
 const PAGE_SIZE = 10;
 const scoreMetrics = [
   ["score", "综合得分"],
@@ -312,7 +313,7 @@ export function initKnowledge({ api, el, icon, openDialog, notify, onChanged }) 
   }
 
   function uploadPanel(context) {
-    const section = panel("上传文档", "支持 PDF、TXT、Markdown、CSV、DOCX、XLSX 和 XLS，每个文件最大 25 MiB。");
+    const section = panel("上传文档", "支持 PDF、TXT、Markdown、CSV、DOCX、XLSX 和 XLS，每次最多 20 个文件，每个最大 50 MiB。");
     const form = el("form", "kb-upload");
     form.id = "kb-upload";
     const selector = input("file", { accept: FILE_TYPES, multiple: true, hidden: true });
@@ -366,7 +367,8 @@ export function initKnowledge({ api, el, icon, openDialog, notify, onChanged }) 
       for (const file of selection) {
         if (!FILE_TYPES.split(",").some((extension) => file.name.toLowerCase().endsWith(extension))) {
           receipt(file.name, "不支持的文件类型");
-        } else if (file.size > MAX_FILE_SIZE) receipt(file.name, "文件超过 25 MiB");
+        } else if (file.size > MAX_FILE_SIZE) receipt(file.name, "文件超过 50 MiB");
+        else if (files.size >= MAX_FILES && !files.has(file.name)) receipt(file.name, "一次最多上传 20 个文件");
         else if (/[<>:"/\\|?*\x00-\x1F]/.test(file.name) ||
           /^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])\./i.test(file.name)) receipt(file.name, "文件名包含非法字符");
         else files.set(file.name, file);

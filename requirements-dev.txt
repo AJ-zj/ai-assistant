@@ -1,0 +1,8 @@
+-r requirements.txt
+
+# Optional browser renderer and browser tests
+playwright==1.62.0
+
+# Optional Gradio compatibility client
+gradio==6.32.0
+requests==2.33.0

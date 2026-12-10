@@ -37,8 +37,9 @@ from agent.telemetry import span, start_turn
 from config import setting
 from config.prompt import AGENT_SYSTEM_PROMPT
 from db_server import session_repository as sessions
-from knowledgebase_server.loader.load import SUPPORTED_EXTENSIONS, data_loader, safe_filename
+from knowledgebase_server.loader.load import data_loader
 from utils.http_origin import require_same_origin
+from utils.upload_validation import parse_upload_form, validate_upload
 
 logger = logging.getLogger(__name__)
 chat_router = APIRouter(prefix="/chat", tags=["chat 对话"])
@@ -46,9 +47,7 @@ chat_router = APIRouter(prefix="/chat", tags=["chat 对话"])
 DEFAULT_SYSTEM_PROMPT = "You are a helpful assistant."
 RECURSION_LIMIT = 12
 MAX_REQUEST_BYTES = 1024 * 1024
-MAX_UPLOAD_BYTES = 32 * 1024 * 1024
-MAX_FILE_BYTES = 16 * 1024 * 1024
-MAX_ATTACHMENTS = 10
+SESSION_ID_PATTERN = r"^[A-Za-z0-9_-]{1,128}$"
 MAX_ATTACHMENT_CONTEXT = 24_000
 MAX_IMAGE_ATTACHMENT_CONTEXT = 6_000
 MAX_OFFSET = 2**63 - 1
@@ -60,7 +59,7 @@ class ChatRequest(BaseModel):
     history_len: int = Field(default=-1, ge=-1, le=1000, description="历史对话轮数，-1 为全部")
     temperature: float = Field(default=0.5, ge=0.0, le=2.0)
     max_tokens: int = Field(default=1024, ge=1, le=4096)
-    session_id: str | None = Field(default=None, min_length=1, max_length=128)
+    session_id: str | None = Field(default=None, pattern=SESSION_ID_PATTERN)
     history: list[str | dict] = Field(default_factory=list)
     kb_scope: list[str] = Field(default_factory=list, max_length=100)
     stream_protocol: Literal["v2", "legacy"] = "v2"
@@ -75,18 +74,6 @@ class ChatRequest(BaseModel):
     def validate_query(cls, value):
         if not value.strip():
             raise ValueError("查询内容不能为空")
-        return value
-
-    @field_validator("session_id")
-    @classmethod
-    def validate_session_id(cls, value):
-        if value is not None and (
-            not value.strip()
-            or "/" in value
-            or "\\" in value
-            or any(ord(character) < 32 for character in value)
-        ):
-            raise ValueError("会话 ID 无效")
         return value
 
 
@@ -151,32 +138,19 @@ async def files_rag(files: list[UploadFile]) -> str:
     if not files:
         return ""
 
+    filenames = await run_in_threadpool(lambda: [validate_upload(file, allow_images=True) for file in files])
     sections = []
     remaining = MAX_ATTACHMENT_CONTEXT
     with TemporaryDirectory(prefix="sterlet-chat-") as folder:
-        for index, file in enumerate(files):
-            try:
-                filename = safe_filename(file.filename or "")
-            except ValueError as exc:
-                raise HTTPException(status_code=400, detail="附件名称无效") from exc
+        for index, (file, filename) in enumerate(zip(files, filenames)):
+            if remaining <= 0:
+                break
             suffix = Path(filename).suffix.lower()
             is_image = suffix in vision.IMAGE_EXTENSIONS
-            if not is_image and suffix not in SUPPORTED_EXTENSIONS:
-                raise HTTPException(status_code=400, detail="不支持的附件格式")
-            max_bytes = vision.MAX_IMAGE_BYTES if is_image else MAX_FILE_BYTES
-            if file.size is not None and file.size > max_bytes:
-                raise HTTPException(status_code=413, detail="单个附件过大")
-            if remaining <= 0 and not is_image:
-                continue
-            content = await file.read(max_bytes + 1)
-            if len(content) > max_bytes:
-                raise HTTPException(status_code=413, detail="单个附件过大")
+            content = await file.read()
             path = Path(folder) / f"attachment-{index}{suffix}"
             try:
                 if is_image:
-                    vision.validate_image(content, filename)
-                    if remaining <= 0:
-                        continue
                     description = await run_in_threadpool(vision.describe_image_bytes, content, filename)
                     docs = [Document(page_content=description[:MAX_IMAGE_ATTACHMENT_CONTEXT])]
                 else:
@@ -217,11 +191,11 @@ async def _parse_request(request: Request) -> tuple[ChatRequest, str]:
 
     if content_type not in {"multipart/form-data", "application/x-www-form-urlencoded"}:
         raise HTTPException(status_code=415, detail="请发送 JSON 或表单请求")
-    limit = MAX_UPLOAD_BYTES if content_type == "multipart/form-data" else MAX_REQUEST_BYTES
-    bounded = _bounded_request(request, limit)
-    async with bounded.form(
-        max_files=MAX_ATTACHMENTS, max_fields=10, max_part_size=MAX_REQUEST_BYTES
-    ) as form:
+    if content_type == "multipart/form-data":
+        form = await parse_upload_form(request)
+    else:
+        form = await _bounded_request(request, MAX_REQUEST_BYTES).form(max_fields=10)
+    try:
         raw = form.get("request")
         if not isinstance(raw, str) or not raw:
             raise HTTPException(status_code=400, detail="缺少 request 参数")
@@ -234,6 +208,8 @@ async def _parse_request(request: Request) -> tuple[ChatRequest, str]:
         if any(not isinstance(file, UploadFile) for file in files):
             raise HTTPException(status_code=400, detail="files 必须为文件")
         return request_obj, await files_rag(files)
+    finally:
+        await form.close()
 
 
 def build_messages(

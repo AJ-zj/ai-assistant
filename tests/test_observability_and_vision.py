@@ -92,7 +92,7 @@ class VisionTests(unittest.TestCase):
         for content, filename in ((b"plain text", "fake.png"), (png, "fake.jpg"), (png, "fake.gif")):
             with self.subTest(filename=filename), self.assertRaises(ValueError):
                 vision.validate_image(content, filename)
-        with self.assertRaisesRegex(ValueError, "10 MiB"):
+        with self.assertRaisesRegex(ValueError, "50 MiB"):
             vision.validate_image(png.ljust(vision.MAX_IMAGE_BYTES + 1, b"\0"), "large.png")
 
     def test_missing_configuration_degrades_without_a_provider_call(self):

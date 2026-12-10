@@ -18,6 +18,49 @@ PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
 
 class TestCodeSDK(unittest.TestCase):
+    def assert_local_rejection(self, code):
+        with patch.dict(os.environ, {"CODE_SANDBOX_MODE": "local"}):
+            output, items, ok = CodeInterpreter().execute(code)
+        self.assertFalse(ok, output)
+        self.assertEqual(items, [])
+        self.assertIn("[已拦截]", output)
+
+    def test_local_rejects_system_command(self):
+        self.assert_local_rejection("import os; os.system('whoami')")
+
+    def test_local_rejects_filesystem_read(self):
+        self.assert_local_rejection("open('/etc/passwd').read()")
+
+    def test_local_rejects_outbound_socket(self):
+        self.assert_local_rejection("import socket; socket.create_connection(('1.1.1.1', 80))")
+
+    def test_worker_io_policy_denies_library_side_effects(self):
+        from tools import _code_worker as worker
+
+        cases = [
+            (worker._deny_external_io, "open", ("fixture.txt", "r", os.O_RDONLY)),
+            (worker._deny_external_io, "open", ("fixture.txt", "w", os.O_WRONLY)),
+            (worker._deny_external_io, "os.remove", ("fixture.txt", -1)),
+            (worker._deny_network_and_processes, "subprocess.Popen", ()),
+            (worker._deny_network_and_processes, "socket.connect", ()),
+        ]
+        for check, event, args in cases:
+            with self.subTest(event=event, args=args), self.assertRaises(worker.RestrictedCode):
+                check(event, args)
+
+    def test_disabled_stops_before_creating_a_workspace(self):
+        with (
+            patch.dict(os.environ, {"CODE_SANDBOX_MODE": "disabled"}),
+            patch("tools.code_interpreter.TemporaryDirectory") as directory,
+        ):
+            for mode in (None, "local", "e2b"):
+                with self.subTest(mode=mode):
+                    output, items, ok = CodeInterpreter(mode=mode).execute("print(1)")
+                    self.assertFalse(ok)
+                    self.assertEqual(items, [])
+                    self.assertIn("已禁用", output)
+            directory.assert_not_called()
+
     def test_local_pandas_and_matplotlib_produce_a_png(self):
         code = """
 import numpy as np

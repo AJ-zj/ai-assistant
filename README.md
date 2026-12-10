@@ -1,12 +1,13 @@
 # 本地私有知识库 AI 助手
 
-上传文档后，FastAPI 将文档切片写入本地索引。六个内置工具包括 `knowledge_search`（知识库检索）、`web_search`（联网搜索）、`web_fetch`（网页读取）、`weather_check`（天气）、`get_time`（时间）和 `code_interpreter`（代码解释器）。聊天接口返回回答、引用和工具调用记录，并将会话保存到 SQLite。
+上传文档后，FastAPI 将文档切片写入本地索引。五个内置工具包括 `knowledge_search`（知识库检索）、`web_search`（联网搜索）、`web_fetch`（网页读取）、`get_time`（时间）和 `code_interpreter`（代码解释器）。聊天接口返回回答、引用和工具调用记录，并将会话保存到 SQLite。
 
 ## 启动
 
-在项目根目录运行以下命令。当前 Python 3.14 环境已有核心依赖时，可直接启动。
+在项目根目录运行以下命令。本项目按 Python 3.14 环境锁定直接依赖。安装后启动 API。
 
 ```powershell
+python -m pip install -r requirements.txt
 python app_server.py
 ```
 
@@ -14,9 +15,9 @@ python app_server.py
 
 如需调用真实对话模型，复制 `.env.example` 为 `.env` 并配置 `SILICONFLOW_API_KEY`。默认模型为 `deepseek-ai/DeepSeek-V3`，可用 `CHAT_MODEL` 和 `SILICONFLOW_BASE_URL` 切换 OpenAI 兼容服务。需要自定义向量模型时，设置 `EMBEDDING_MODEL`。缺少密钥或向量服务不可用时，文档仍可入库并用 BM25 检索。
 
-联网搜索按博查、SerpAPI、Bing 顺序尝试，前两项可分别配置 `BOCHA_API_KEY` 和 `SERPAPI_API_KEY`。天气优先使用 `SENIVERSE_API_KEY`，失败时使用 Open-Meteo。免密钥通道需要访问互联网。
+联网搜索按博查、SerpAPI、Bing 顺序尝试，前两项可分别配置 `BOCHA_API_KEY` 和 `SERPAPI_API_KEY`。免密钥通道需要访问互联网。
 
-`web_fetch` 可读取指定的公网 HTTP(S) 网页并生成引用。需要渲染 JavaScript 页面时，运行 `python -m playwright install chromium` 安装 Chromium。
+`web_fetch` 可读取指定的公网 HTTP(S) 网页并生成引用。可选 Gradio 客户端（`python webui.py`，绑定 127.0.0.1:7900）和浏览器渲染依赖包含在 `requirements-dev.txt`。安装该清单后，需要渲染 JavaScript 页面时运行 `python -m playwright install chromium` 安装 Chromium。
 
 ## Web 工作台
 
@@ -39,7 +40,7 @@ python app_server.py
 
 ## 聊天与会话
 
-`POST /chat/agent_chat` 接收 JSON，或含 `request` 和可重复 `files` 字段的 multipart 表单。`request` 携带 JSON。支持知识库文档格式和 PNG、JPEG、WebP 图片。图片单张最多 10 MiB，后缀须与文件头一致。附件文字和图片描述用于当前请求。省略 `history` 时会从 SQLite 读取会话消息，`history_len` 可以限制读取轮数。传入 `kb_scope` 可以限定工具检索的库。
+`POST /chat/agent_chat` 接收 JSON，或含 `request` 和可重复 `files` 字段的 multipart 表单。`request` 携带 JSON。支持知识库文档格式和 PNG、JPEG、WebP 图片。知识库上传和聊天附件每次最多 20 个文件，每个文件最多 50 MiB，扩展名和内容须匹配。会话 ID 为 1 至 128 个 ASCII 字母、数字、下划线或短横线。附件文字和图片描述用于当前请求。省略 `history` 时会从 SQLite 读取会话消息，`history_len` 可以限制读取轮数。传入 `kb_scope` 可以限定工具检索的库。
 
 ### 视觉与 OCR
 
@@ -85,13 +86,14 @@ python app_server.py
 
 ## 代码解释器
 
-解释器在独立临时目录的受限 Python 子进程中运行计算与绘图，最长运行 30 秒。允许的语法和库调用由白名单控制。可用图形库时，图表通过 `/media` 和 SSE `media` 事件提供。此部署默认用于本机单用户环境。子进程与服务使用同一系统账户，部署给不受信任的多用户时应使用独立的操作系统隔离。
+默认配置 `CODE_SANDBOX_MODE=disabled` 关闭代码执行。启用 `local` 后，解释器在独立临时目录的受限 Python 子进程中运行计算与绘图，最长运行 30 秒。允许的语法和库调用由白名单控制。可用图形库时，图表通过 `/media` 和 SSE `media` 事件提供。此部署默认用于本机单用户环境。子进程与服务使用同一系统账户，部署给不受信任的多用户时应使用独立的操作系统隔离。
 
 本地模式可用 NumPy 和 Pandas 分析内存数据，并用 Matplotlib 生成 PNG 图表。使用 E2B 云沙箱时，先安装 `e2b-code-interpreter`，再配置 `CODE_SANDBOX_MODE=e2b` 和 `E2B_API_KEY`。该模式会将待执行的代码发送到 E2B。
 
 ## 离线验证
 
 ```powershell
+python -m pip install -r requirements-dev.txt
 python -m unittest discover -s tests -v
 python -m eval.run_eval
 ```

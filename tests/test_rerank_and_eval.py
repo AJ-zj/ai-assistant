@@ -58,6 +58,7 @@ class OfflineEvalTest(unittest.TestCase):
         self.assertEqual(list(folder.iterdir()), [])
 
     def test_api_runs_and_caches_the_latest_report(self):
+        self.enterContext(patch.dict(os.environ, {"CODE_SANDBOX_MODE": "local"}))
         folder = Path(self.enterContext(TemporaryDirectory()))
         self.enterContext(patch.object(app.state, "offline_eval_summary", None, create=True))
         self.enterContext(patch("eval.routes.run_offline_eval", partial(run_offline_eval, work_dir=folder)))

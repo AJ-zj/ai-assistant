@@ -122,12 +122,24 @@ class APITest(unittest.TestCase):
                 self.assertTrue(asset.content)
         self.assertEqual(self.client.get("/static/does-not-exist.js").status_code, 404)
 
+    def test_model_warning_at_startup_and_in_authenticated_status(self):
+        with (
+            patch.dict(os.environ, {"CHAT_MODEL": "deepseek-ai/DeepSeek-R1"}),
+            self.assertLogs("app_server", level="WARNING") as logs,
+            isolated_client(app, self.directory / "startup") as second_client,
+        ):
+            status = second_client.get("/api/status").json()
+            self.assertIn("tool_calls", status["tool_calling_warning"])
+            self.assertIn(status["tool_calling_warning"], logs.output[-1])
+        with patch.dict(os.environ, {"CHAT_MODEL": "deepseek-ai/DeepSeek-V3"}):
+            self.assertIsNone(self.client.get("/api/status").json()["tool_calling_warning"])
+
     def test_status_health_and_knowledgebase_lifecycle(self):
         status = self.client.get("/api/status")
         self.assertEqual(status.status_code, 200, status.text)
         self.assertIs(status.json()["api_key_configured"], False)
         payload = status.json()
-        self.assertEqual(len(payload["tools"]), 6)
+        self.assertEqual(len(payload["tools"]), 5)
         self.assertIn("web_fetch", {tool["name"] for tool in payload["tools"]})
         self.assertEqual(payload["vector_store"]["backend"], "sqlite-vec")
         self.assertTrue(payload["vector_store"]["version"])

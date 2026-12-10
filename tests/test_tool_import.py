@@ -20,7 +20,7 @@ class TestTools(unittest.TestCase):
         names, output = asyncio.run(scenario())
         self.assertEqual(
             names,
-            {"get_time", "weather_check", "web_search", "web_fetch", "knowledge_search", "code_interpreter"},
+            {"get_time", "web_search", "web_fetch", "knowledge_search", "code_interpreter"},
         )
         self.assertRegex(output, r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} 星期. UTC[+-]\d{2}:\d{2}")
 
@@ -92,26 +92,6 @@ class TestTools(unittest.TestCase):
             self.assertEqual(result.artifact["citations"][0]["source"], "report.pdf")
             self.assertIn("已审核结论", KnowledgeSearch().run("allowed,结论"))
             search_one.assert_called_once_with("allowed", "结论", k=3)
-
-    def test_weather_fallback_uses_geocoding_and_current_weather(self):
-        from tools.weather_check import WeatherCheck
-
-        with (
-            patch("tools.weather_check.get_env", return_value="temporary-key") as env,
-            patch("tools.weather_check._get_json") as get_json,
-        ):
-            get_json.side_effect = [
-                ValueError("provider failure"),
-                {"results": [{"name": "北京", "latitude": 39.9, "longitude": 116.4}]},
-                {"current": {"temperature_2m": 7.5, "weather_code": 0}},
-            ]
-            output = WeatherCheck().run("北京")
-            self.assertIn("北京", output)
-            self.assertIn("7.5℃", output)
-            self.assertIn("Open-Meteo", output)
-            self.assertNotIn("temporary-key", output)
-            env.assert_called_once_with("SENIVERSE_API_KEY")
-            self.assertEqual(get_json.call_count, 3)
 
     def test_web_search_fallback_returns_structured_citations(self):
         from tools.tools_select import web_search_tool

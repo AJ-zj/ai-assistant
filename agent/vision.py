@@ -13,7 +13,7 @@ from config import setting
 logger = logging.getLogger(__name__)
 
 IMAGE_EXTENSIONS = frozenset({".png", ".jpg", ".jpeg", ".webp"})
-MAX_IMAGE_BYTES = 10 * 1024 * 1024
+MAX_IMAGE_BYTES = setting.MAX_UPLOAD_FILE_BYTES
 DEFAULT_IMAGE_PROMPT = "请描述图片中的主要内容，提取可见的文字、表格和关键数字。"
 _NOTICE_PREFIX = "[图片附件 "
 
@@ -21,7 +21,7 @@ _NOTICE_PREFIX = "[图片附件 "
 def validate_image(content: bytes, filename: str) -> str:
     """Check the byte limit and ensure the file signature matches its suffix."""
     if len(content) > MAX_IMAGE_BYTES:
-        raise ValueError("单张图片不得超过 10 MiB")
+        raise ValueError("单张图片不得超过 50 MiB")
     suffix = Path(filename).suffix.lower()
     if suffix == ".png" and content.startswith(b"\x89PNG\r\n\x1a\n"):
         return "image/png"

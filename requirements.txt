@@ -1,36 +1,34 @@
-# API and configuration
-fastapi
-uvicorn
-pydantic
-python-dotenv
-python-multipart
-httpx
-PyJWT>=2.8,<3
+# API and authentication
+fastapi==0.165.0
+starlette==1.10.0
+uvicorn==0.52.1
+pydantic==2.13.4
+python-dotenv==1.2.2
+python-multipart==0.0.32
+PyJWT==2.12.1
+anyio==4.14.2
+httpx==0.28.1
 
-# Agent and local retrieval
-langchain-core
-langchain-openai
-langgraph>=1.2
-langgraph-checkpoint-sqlite>=3.1.3
-opentelemetry-api
-langsmith>=0.16.2
-dashscope
-mcp>=2.0,<3
-tiktoken>=0.14
-pymupdf
-python-docx
-numpy
-pillow
-openpyxl>=3.1
-xlrd>=2.0
-pandas
-sqlite-vec>=0.1.9
-playwright>=1.62
-matplotlib
+# Agent, tools and providers
+langchain-core==1.8.5
+langchain-openai==1.8.5
+langgraph==1.2.12
+langgraph-checkpoint-sqlite==3.1.3
+openai==3.60.0
+opentelemetry-api==1.44.0
+langsmith==0.16.2
+dashscope==1.26.5
+mcp==2.0.0
+httpx2==2.13.1
+tiktoken==0.14.0
 
-# Existing Gradio client
-gradio
-requests
-
-# Optional cloud code sandbox
-# e2b-code-interpreter
+# Document ingestion, retrieval and local analysis
+pymupdf==1.28.2
+python-docx==1.2.0
+numpy==2.5.5
+pillow==12.3.0
+openpyxl==3.1.5
+xlrd==2.0.2
+pandas==3.1.1
+sqlite-vec==0.1.9
+matplotlib==3.11.2

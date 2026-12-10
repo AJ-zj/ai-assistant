@@ -193,7 +193,7 @@ class MemoryAPITest(unittest.TestCase):
         self.assertEqual((item["id"], item["retention"], item["days_until_decay"]), (memory_id, 1, None))
         self.assertGreater(item["effective_half_life_days"], 0)
         self.assertEqual(body["stats"]["pinned_count"], 1)
-        self.assertEqual(len(self.client.get("/api/status").json()["tools"]), 6)
+        self.assertEqual(len(self.client.get("/api/status").json()["tools"]), 5)
 
         reinforced = self.client.patch(item_uri, json={"action": "reinforce"}).json()
         self.assertEqual(reinforced["recall_count"], 1)

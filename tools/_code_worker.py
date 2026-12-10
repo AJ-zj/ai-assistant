@@ -14,6 +14,8 @@ import sys
 
 
 _USER_FILE = "<计算代码>"
+_chart_names = set()
+_font_files = set()
 _IMAGE_NAME = re.compile(r"[\w-]{1,80}\.(?:png|jpe?g|svg)", re.IGNORECASE)
 _DEVICE_NAME = re.compile(r"(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])\..*", re.IGNORECASE)
 _FIGURE_OPTIONS = {"color", "label", "marker", "linestyle", "linewidth", "alpha", "width", "s", "c"}
@@ -113,10 +115,55 @@ class _GuardAttributes(ast.NodeTransformer):
 def _image_path(name):
     if type(name) is not str or not _IMAGE_NAME.fullmatch(name) or _DEVICE_NAME.fullmatch(name):
         raise RestrictedCode("图表只允许保存为当前工作目录中的 PNG、JPG 或 SVG 文件")
-    images = [file for file in Path.cwd().iterdir() if _IMAGE_NAME.fullmatch(file.name)]
-    if len(images) >= 5 and not Path(name).is_file():
+    if len(_chart_names) >= 5 and name not in _chart_names:
         raise RestrictedCode("每次最多保存 5 张图表")
+    _chart_names.add(name)
     return name
+
+
+def _open_chart(name):
+    return open(_image_path(name), "wb")
+
+
+def _image_format(name):
+    extension = name.rsplit(".", 1)[1].lower()
+    return "jpeg" if extension == "jpg" else extension
+
+
+def _deny_network_and_processes(event, _args):
+    if event == "socket.gethostname":  # platform.uname() during numerical library setup.
+        return
+    if event.startswith(("socket.", "subprocess.", "os.spawn", "os.exec", "os.startfile")) or event in {
+        "os.system", "os.posix_spawn", "os.fork", "os.forkpty",
+    }:
+        raise RestrictedCode("本地沙箱禁止网络和系统命令")
+
+
+def _deny_external_io(event, args):
+    """A second guard on Python-level I/O, including calls made inside libraries."""
+    if event.startswith("ctypes."):
+        raise RestrictedCode("本地沙箱禁止原生代码调用")
+    if event == "open":
+        caller = sys._getframe(1)
+        if caller.f_code is _open_chart.__code__:
+            return
+        # Numerical and plotting libraries import some of their implementation lazily.
+        write_flags = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
+        if not args[2] & write_flags:
+            if caller.f_code.co_filename == "<frozen importlib._bootstrap_external>":
+                return
+            if caller.f_globals.get("__name__") == "matplotlib.font_manager" and args[0] in _font_files:
+                return
+        raise RestrictedCode("本地沙箱禁止读写文件，只允许导出临时图表")
+    if event in {
+        "os.remove", "os.rename", "os.chmod", "os.chown", "os.mkdir", "os.rmdir",
+        "os.link", "os.symlink", "os.chdir", "os.truncate", "os.utime", "os.chflags",
+        "os.setxattr", "os.removexattr", "shutil.copyfile",
+    }:
+        raise RestrictedCode("本地沙箱禁止修改文件系统")
+    if event in {"os.listdir", "os.scandir"}:
+        if sys._getframe(1).f_code.co_filename != "<frozen importlib._bootstrap_external>":
+            raise RestrictedCode("本地沙箱禁止枚举文件系统")
 
 
 def _plotting():
@@ -129,6 +176,9 @@ def _plotting():
         "text.usetex": False,
     })
     from matplotlib import pyplot
+    from matplotlib.font_manager import fontManager
+
+    _font_files.update(font.fname for font in fontManager.ttflist)
 
     def chart(name):
         def draw(*args, **kwargs):
@@ -147,7 +197,8 @@ def _plotting():
     def savefig(name, dpi=100, bbox_inches=None):
         if not 36 <= dpi <= 150 or bbox_inches not in (None, "tight"):
             raise RestrictedCode("图表的分辨率或边界参数超出范围")
-        pyplot.savefig(_image_path(name), dpi=dpi, bbox_inches=bbox_inches)
+        with _open_chart(name) as target:
+            pyplot.savefig(target, format=_image_format(name), dpi=dpi, bbox_inches=bbox_inches)
 
     def label(name):
         def set_text(text):
@@ -180,7 +231,8 @@ def _pil():
             name = _image_path(name)
             if name.lower().endswith(".svg"):
                 raise RestrictedCode("Pillow 可保存 PNG 或 JPG")
-            self._image.save(name)
+            with _open_chart(name) as target:
+                self._image.save(target, format=_image_format(name))
 
     def draw(canvas):
         if type(canvas) is not Canvas:
@@ -366,8 +418,18 @@ def main():
         _validate(tree)
         tree = ast.fix_missing_locations(_GuardAttributes().visit(tree))
         allowed = {name: getattr(builtins, name) for name in _BUILTINS}
+        sys.addaudithook(_deny_network_and_processes)
         load, get_attribute = _module_loader()
+        # Initialize only the libraries named in the validated source. After setup,
+        # keep the I/O guard active for the entire execution, including callbacks.
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    load(alias.name)
+            elif isinstance(node, ast.ImportFrom):
+                load(node.module)
         allowed.update(__import__=load, _safe_attribute=get_attribute, range=_bounded_range)
+        sys.addaudithook(_deny_external_io)
         with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
             sys.settrace(_step_limit())
             try:

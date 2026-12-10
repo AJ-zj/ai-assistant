@@ -329,7 +329,7 @@ function renderSystemDetails(content, data) {
     ["Checkpointer", harnessStatus.checkpointer ?? "—"],
     ["默认上下文预算", harnessStatus.context_budget_tokens == null ? "—" : `${harnessStatus.context_budget_tokens} tokens`],
     ["向量引擎", [vector.backend, vector.version].filter(Boolean).join(" · ") || "—"],
-    ["沙箱模式", { local: "本地", e2b: "E2B" }[sandbox.mode] ?? sandbox.mode ?? "—"],
+    ["沙箱模式", { disabled: "已关闭", local: "本地", e2b: "E2B" }[sandbox.mode] ?? sandbox.mode ?? "—"],
     ["OpenTelemetry", observability.otel_available ? `可用 · ${observability.trace_count ?? 0} 条本地追踪` : "不可用"],
     ["LangSmith", observability.langsmith_configured ? "已启用" : "未启用"],
     ["DashScope / Vision", vision.available ? `可用 · ${vision.vision_model ?? "—"}` : "未就绪"],
@@ -340,14 +340,14 @@ function renderSystemDetails(content, data) {
   }
   harnessOverview.append(el("h3", "", "Harness 概览"), harnessList);
   content.replaceChildren(summary);
+  if (data.tool_calling_warning) content.append(el("p", "dialog-description", data.tool_calling_warning));
   if (!data.api_key_configured) {
     content.append(el("p", "dialog-description", "演示模式可管理知识库并进行本地检索。配置 SILICONFLOW_API_KEY 后即可使用模型对话。"));
   }
   content.append(
     harnessOverview,
     providers("联网搜索通道", [["bocha", "博查"], ["serpapi", "SerpAPI"], ["bing", "Bing", true]], data.search),
-    providers("天气通道", [["seniverse", "心知天气"], ["open_meteo", "Open-Meteo", true]], data.weather),
-    el("p", "dialog-description", "按列出的顺序尝试通道，失败后自动降级。联网搜索与天气查询需要访问互联网。"),
+    el("p", "dialog-description", "联网搜索按列出的顺序尝试通道。"),
     tools,
   );
 }

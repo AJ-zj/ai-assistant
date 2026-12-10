@@ -4,7 +4,7 @@ Gradio 前端入口
 """
 import uuid
 import gradio as gr
-from webui.chat_with_agent_api_debug import chat_with_agent_debug as chat_with_agent
+from webui.chat_with_agent_api import chat_with_agent
 from webui.knowledgebase_api import create_kb, delete_kb, upload_docs, list_kbs, update
 
 
@@ -102,15 +102,4 @@ with gr.Blocks(fill_width=True, fill_height=True, title="AI 私人助理") as de
 
 
 if __name__ == "__main__":
-    try:
-        demo.launch(
-            server_name="127.0.0.1",  # 强制使用回环地址
-            server_port=7900,  # 换一个全新的端口，避开之前的冲突
-            show_error=True,
-            debug=True,  # 开启调试模式，可以看到更多细节
-            quiet=False
-        )
-    except Exception as e:
-        print(f"启动失败，尝试备用方案: {e}")
-        # 如果 127.0.0.1 失败，再尝试 0.0.0.0
-        demo.launch(server_name="0.0.0.0", server_port=7901)
+    demo.launch(server_name="127.0.0.1", server_port=7900, share=False)
