@@ -2,6 +2,9 @@
 
 from uuid import uuid4
 
+from auth.security import owner_id
+from .audit_repository import record
+from .ownership import check_owner
 
 _PUBLIC_COLUMNS = """
     id, category, content, source_session_id, importance, strength, half_life_days,
@@ -14,18 +17,25 @@ _EDITABLE_FIELDS = (
 
 def list_items(db, *, active_only: bool = False, include_embeddings: bool = False) -> list:
     columns = "*" if include_embeddings else _PUBLIC_COLUMNS
-    where = "WHERE status = 'active'" if active_only else ""
+    status = " AND status = 'active'" if active_only else ""
     return db.execute(
-        f"SELECT {columns} FROM user_memories {where} ORDER BY updated_at DESC, id",
+        f"SELECT {columns} FROM user_memories WHERE owner_id = ? {status} ORDER BY updated_at DESC, id",
+        (owner_id(),),
     ).fetchall()
 
 
 def retention_rows(db, *, active_only: bool = False) -> list:
-    where = "WHERE status = 'active'" if active_only else ""
+    status = " AND status = 'active'" if active_only else ""
     return db.execute(f"""
         SELECT id, pinned, importance, strength, half_life_days, last_recalled_at, status
-        FROM user_memories {where}
-    """).fetchall()
+        FROM user_memories WHERE owner_id = ? {status}
+    """, (owner_id(),)).fetchall()
+
+
+def get_item(db, memory_id: str):
+    check_owner(db, "user_memories", memory_id)
+    return db.execute(f"SELECT {_PUBLIC_COLUMNS} FROM user_memories WHERE owner_id = ? AND id = ?",
+                      (owner_id(), memory_id)).fetchone()
 
 
 def create_item(db, *, content, category, source_session_id, importance, half_life_days,
@@ -33,12 +43,12 @@ def create_item(db, *, content, category, source_session_id, importance, half_li
     return db.execute("""
         INSERT INTO user_memories (
             id, category, content, source_session_id, importance, half_life_days,
-            pinned, embedding_blob, last_recalled_at, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            pinned, embedding_blob, last_recalled_at, created_at, updated_at, owner_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         RETURNING *
     """, (
         uuid4().hex, category, content, source_session_id, importance, half_life_days,
-        pinned, embedding_blob, timestamp, timestamp, timestamp,
+        pinned, embedding_blob, timestamp, timestamp, timestamp, owner_id(),
     )).fetchone()
 
 
@@ -62,8 +72,9 @@ def update_item(db, memory_id, timestamp, *, fields=None, reinforce=False, resto
             f"half_life_days = min(180.0, {half_life} * 1.45)",
             "strength = min(1.5, max(1.0, strength * 1.08))",
         ])
-    conditions = ["id = ?"]
-    params.append(memory_id)
+    check_owner(db, "user_memories", memory_id)
+    conditions = ["id = ?", "owner_id = ?"]
+    params.extend((memory_id, owner_id()))
     if active_only:
         conditions.append("status = 'active'")
     if expected is not None:
@@ -77,10 +88,15 @@ def update_item(db, memory_id, timestamp, *, fields=None, reinforce=False, resto
 
 def archive_items(db, ids, timestamp) -> int:
     return db.executemany(
-        "UPDATE user_memories SET status = 'archived', updated_at = ? WHERE id = ?",
-        ((timestamp, memory_id) for memory_id in ids),
+        "UPDATE user_memories SET status = 'archived', updated_at = ? WHERE id = ? AND owner_id = ?",
+        ((timestamp, memory_id, owner_id()) for memory_id in ids),
     ).rowcount
 
 
 def delete_item(db, memory_id: str) -> bool:
-    return db.execute("DELETE FROM user_memories WHERE id = ?", (memory_id,)).rowcount > 0
+    check_owner(db, "user_memories", memory_id)
+    deleted = db.execute("DELETE FROM user_memories WHERE id = ? AND owner_id = ?",
+                         (memory_id, owner_id())).rowcount > 0
+    if deleted:
+        record(db, "memory_delete", "memory", memory_id)
+    return deleted

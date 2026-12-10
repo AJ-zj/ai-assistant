@@ -3,7 +3,10 @@
 import json
 from uuid import uuid4
 
+from auth.security import owner_id
+from .audit_repository import record
 from .base import TIMESTAMP, connect_db
+from .ownership import check_owner
 
 
 DEFAULT_TITLE = "新会话"
@@ -38,7 +41,10 @@ def _message(row) -> dict | None:
 
 
 def _find_session(db, session_id: str) -> dict | None:
-    return _session(db.execute("SELECT * FROM chat_sessions WHERE session_id = ?", (session_id,)).fetchone())
+    check_owner(db, "chat_sessions", session_id)
+    return _session(db.execute(
+        "SELECT * FROM chat_sessions WHERE session_id = ? AND owner_id = ?", (session_id, owner_id()),
+    ).fetchone())
 
 
 def _touch_session(db, session_id: str) -> None:
@@ -62,9 +68,9 @@ def ensure_session(session_id=None, kb_scope=None, title=None) -> dict:
     session_id = session_id or uuid4().hex
     with connect_db() as db:
         db.execute(
-            """INSERT INTO chat_sessions (session_id, title, kb_scope) VALUES (?, ?, ?)
+            """INSERT INTO chat_sessions (session_id, title, kb_scope, owner_id) VALUES (?, ?, ?, ?)
             ON CONFLICT(session_id) DO NOTHING""",
-            (session_id, title or DEFAULT_TITLE, _scope(kb_scope)),
+            (session_id, title or DEFAULT_TITLE, _scope(kb_scope), owner_id()),
         )
         return _find_session(db, session_id)
 
@@ -77,10 +83,11 @@ def prepare_turn(session_id: str | None, query: str, kb_scope=None) -> dict:
     session_id = session_id or uuid4().hex
     with connect_db() as db:
         db.execute(
-            """INSERT INTO chat_sessions (session_id, title, kb_scope) VALUES (?, ?, ?)
+            """INSERT INTO chat_sessions (session_id, title, kb_scope, owner_id) VALUES (?, ?, ?, ?)
             ON CONFLICT(session_id) DO NOTHING""",
-            (session_id, _title_from_query(query), _scope(kb_scope)),
+            (session_id, _title_from_query(query), _scope(kb_scope), owner_id()),
         )
+        check_owner(db, "chat_sessions", session_id)
         _set_first_title(db, session_id, query)
         if kb_scope is not None:
             db.execute("UPDATE chat_sessions SET kb_scope = ? WHERE session_id = ?", (_scope(kb_scope), session_id))
@@ -91,8 +98,9 @@ def prepare_turn(session_id: str | None, query: str, kb_scope=None) -> dict:
 def list_sessions(limit: int = 100, offset: int = 0) -> list[dict]:
     with connect_db() as db:
         rows = db.execute(
-            """SELECT * FROM chat_sessions ORDER BY updated_at DESC, rowid DESC LIMIT ? OFFSET ?""",
-            (limit, offset),
+            """SELECT * FROM chat_sessions WHERE owner_id = ?
+            ORDER BY updated_at DESC, rowid DESC LIMIT ? OFFSET ?""",
+            (owner_id(), limit, offset),
         )
         return [_session(row) for row in rows]
 
@@ -107,20 +115,28 @@ def update_session(session_id: str, *, title=None, kb_scope=None) -> dict | None
         if title is not None or kb_scope is not None:
             db.execute(
                 f"""UPDATE chat_sessions SET title = COALESCE(?, title), kb_scope = COALESCE(?, kb_scope),
-                updated_at = {TIMESTAMP} WHERE session_id = ?""",
-                (title, _scope(kb_scope) if kb_scope is not None else None, session_id),
+                updated_at = {TIMESTAMP} WHERE session_id = ? AND owner_id = ?""",
+                (title, _scope(kb_scope) if kb_scope is not None else None, session_id, owner_id()),
             )
         return _find_session(db, session_id)
 
 
 def delete_session(session_id: str) -> bool:
     with connect_db() as db:
-        return db.execute("DELETE FROM chat_sessions WHERE session_id = ?", (session_id,)).rowcount > 0
+        db.execute("BEGIN IMMEDIATE")
+        check_owner(db, "chat_sessions", session_id)
+        deleted = db.execute("DELETE FROM chat_sessions WHERE session_id = ? AND owner_id = ?",
+                             (session_id, owner_id())).rowcount > 0
+        if deleted:
+            record(db, "session_delete", "session", session_id)
+        return deleted
 
 
 def list_messages(session_id: str, limit=None, offset: int = 0, *, recent: bool = False) -> list[dict]:
     order = "DESC" if recent else "ASC"
     with connect_db() as db:
+        db.execute("BEGIN")
+        check_owner(db, "chat_sessions", session_id)
         rows = db.execute(
             f"SELECT * FROM chat_messages WHERE session_id = ? ORDER BY id {order} LIMIT ? OFFSET ?",
             (session_id, -1 if limit is None else limit, offset),
@@ -176,6 +192,8 @@ def append_turn(session_id: str, query: str, answer: str, *, steps=None, citatio
 
 def get_message(session_id: str, message_id: int) -> dict | None:
     with connect_db() as db:
+        db.execute("BEGIN")
+        check_owner(db, "chat_sessions", session_id)
         return _message(db.execute(
             "SELECT * FROM chat_messages WHERE session_id = ? AND id = ?", (session_id, message_id)
         ).fetchone())
@@ -184,6 +202,8 @@ def get_message(session_id: str, message_id: int) -> dict | None:
 def update_message(session_id: str, message_id: int, *, content=None, steps=None,
                    citations=None, media=None, latency_ms=None) -> dict | None:
     with connect_db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        check_owner(db, "chat_sessions", session_id)
         row = db.execute(
             """UPDATE chat_messages SET content = COALESCE(?, content), steps_json = COALESCE(?, steps_json),
                 citations_json = COALESCE(?, citations_json), media_json = COALESCE(?, media_json),
@@ -199,6 +219,8 @@ def update_message(session_id: str, message_id: int, *, content=None, steps=None
 
 def delete_message(session_id: str, message_id: int) -> bool:
     with connect_db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        check_owner(db, "chat_sessions", session_id)
         deleted = db.execute(
             "DELETE FROM chat_messages WHERE session_id = ? AND id = ?", (session_id, message_id)
         ).rowcount > 0

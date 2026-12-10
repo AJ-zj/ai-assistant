@@ -7,7 +7,6 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.tools import StructuredTool
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
@@ -16,10 +15,8 @@ from langgraph.types import Command
 from agent.context_manager import assemble_and_compact_messages
 from agent.graph import build_agent_graph
 from app_server import app
-from config import setting
+from tests.auth_fixture import isolated_client
 from config.prompt import AGENT_SYSTEM_PROMPT
-from db_server import base
-from knowledgebase_server import knowledge_route, vector_store
 
 
 def call(name, call_id, **args):
@@ -140,12 +137,8 @@ class HarnessGraphTest(unittest.IsolatedAsyncioTestCase):
 class HarnessHTTPTest(unittest.TestCase):
     def setUp(self):
         directory = Path(self.enterContext(TemporaryDirectory(prefix="sterlet-harness-")))
-        self.enterContext(patch.dict(os.environ, {"CHECKPOINT_DB_PATH": "", "SILICONFLOW_API_KEY": ""}))
-        self.enterContext(patch.object(base, "DB_PATH", directory / "db.sqlite"))
-        self.enterContext(patch.object(setting, "CHECKPOINT_DB_PATH", str(directory / "checkpoints.sqlite")))
-        self.enterContext(patch.object(knowledge_route, "FILE_STORAGE_DIR", directory / "files"))
-        self.enterContext(patch.object(vector_store, "KB_DIR", directory / "knowledgebases"))
-        self.client = self.enterContext(TestClient(app))
+        self.enterContext(patch.dict(os.environ, {"SILICONFLOW_API_KEY": ""}))
+        self.client = self.enterContext(isolated_client(app, directory))
 
     def events(self, path, payload):
         response = self.client.post(path, json=payload)

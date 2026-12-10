@@ -551,6 +551,8 @@ def _claim(session_id: str) -> None:
 async def agent_chat(req: Request):
     request_obj, documents = await _parse_request(req)
     session_id = request_obj.session_id or uuid4().hex
+    if request_obj.session_id:
+        await run_in_threadpool(sessions.get_session, session_id)
     _claim(session_id)
     try:
         if request_obj.session_id and checkpoint_path().is_file():
@@ -592,11 +594,11 @@ async def agent_chat(req: Request):
 async def approve(body: ApprovalRequest, request: Request):
     require_same_origin(request)
     session_id = body.session_id
+    session = await run_in_threadpool(sessions.get_session, session_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="会话不存在")
     _claim(session_id)
     try:
-        session = await run_in_threadpool(sessions.get_session, session_id)
-        if session is None:
-            raise HTTPException(status_code=404, detail="会话不存在")
         pending = None
         if checkpoint_path().is_file():
             async with open_checkpointer() as saver:
@@ -673,6 +675,8 @@ def update_session(session_id: str, body: SessionInput):
 
 @chat_router.delete("/sessions/{session_id}")
 async def delete_session(session_id: str):
+    if await run_in_threadpool(sessions.get_session, session_id) is None:
+        raise HTTPException(status_code=404, detail="会话不存在")
     _claim(session_id)
     try:
         if await run_in_threadpool(sessions.get_session, session_id) is None:

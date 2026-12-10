@@ -9,14 +9,12 @@ from io import BytesIO
 from pathlib import Path
 from unittest.mock import patch
 
-from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, ToolMessage
 from openpyxl import Workbook
 
 from agent.graph import build_agent_graph
 from app_server import app
-from db_server import base
-from knowledgebase_server import knowledge_route, vector_store
+from tests.auth_fixture import isolated_client
 
 
 class MockModel:
@@ -46,14 +44,10 @@ class APITest(unittest.TestCase):
         temp = tempfile.TemporaryDirectory(prefix="sterlet-e2e-")
         self.addCleanup(temp.cleanup)
         self.directory = Path(temp.name)
-        self._patch(patch.object(base, "DB_PATH", self.directory / "info.db"))
-        self._patch(patch.object(knowledge_route, "FILE_STORAGE_DIR", self.directory / "files"))
-        self._patch(patch.object(vector_store, "KB_DIR", self.directory / "knowledgebases"))
         self._patch(
             patch.dict(
                 os.environ,
                 {
-                    "CHECKPOINT_DB_PATH": str(self.directory / "checkpoints.sqlite"),
                     "SILICONFLOW_API_KEY": "",
                     "OPENAI_API_KEY": "",
                     "EMBEDDING_API_KEY": "",
@@ -62,9 +56,7 @@ class APITest(unittest.TestCase):
                 },
             )
         )
-        self.client = TestClient(app)
-        self.client.__enter__()
-        self.addCleanup(self.client.__exit__, None, None, None)
+        self.client = self.enterContext(isolated_client(app, self.directory))
 
     def _patch(self, patcher):
         self.addCleanup(patcher.stop)
@@ -398,7 +390,8 @@ class APITest(unittest.TestCase):
             "asgi": {"version": "3.0", "spec_version": "2.4"},
             "method": "POST",
             "path": "/chat/agent_chat",
-            "headers": [(b"content-type", b"application/json")],
+            "headers": [(b"content-type", b"application/json"),
+                        (b"authorization", self.client.headers["authorization"].encode())],
             "query_string": b"",
             "scheme": "http",
             "server": ("testserver", 80),

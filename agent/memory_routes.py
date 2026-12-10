@@ -82,6 +82,14 @@ def create_memory(body: MemoryInput):
     return MemoryManager().create_memory(**body.model_dump())
 
 
+@memory_router.get("/items/{memory_id}")
+def get_memory(memory_id: str):
+    item = MemoryManager().get_memory(memory_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="记忆不存在")
+    return item
+
+
 @memory_router.patch("/items/{memory_id}")
 def patch_memory(memory_id: str, body: MemoryPatch):
     item = MemoryManager().update_memory(memory_id, **body.model_dump(exclude_unset=True))

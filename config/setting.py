@@ -39,6 +39,21 @@ def mcp_enabled() -> bool:
     return get_env("MCP_ENABLED", "true").lower() not in {"0", "false", "no", "off"}
 
 
+def auth_required() -> bool:
+    return get_env("AUTH_REQUIRED", "true").lower() not in {"false", "0", "no", "off"}
+
+
+def allow_registration() -> bool:
+    return get_env("ALLOW_REGISTRATION", "false").lower() in {"true", "1", "yes", "on"}
+
+
+def jwt_secret() -> str:
+    secret = get_env("JWT_SECRET")
+    if len(secret) < 32:
+        raise RuntimeError("JWT_SECRET 必须配置为至少 32 个字符的随机密钥")
+    return secret
+
+
 def code_sandbox_mode() -> str:
     return get_env("CODE_SANDBOX_MODE", "local").lower() or "local"
 

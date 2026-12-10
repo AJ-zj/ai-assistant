@@ -12,6 +12,7 @@ from tempfile import NamedTemporaryFile, gettempdir
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
 from agent.telemetry import span
+from db_server.ownership import owner_file
 
 
 DEFAULT_CONTEXT_BUDGET = 12_000
@@ -85,7 +86,7 @@ def _clip(text: str, limit: int, token_limit: int) -> str:
 
 def workspace_memory_file(path: str | Path) -> Path:
     path = Path(path)
-    return path / "STERLET.md" if path.is_dir() else path
+    return owner_file(path / "STERLET.md" if path.is_dir() else path)
 
 
 def read_workspace_memory(path: Path, *, limit: int = WORKSPACE_MEMORY_LIMIT) -> str:

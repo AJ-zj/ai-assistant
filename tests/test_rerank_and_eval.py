@@ -7,9 +7,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from fastapi.testclient import TestClient
 
 from app_server import app
+from tests.auth_fixture import isolated_client
 from eval.run_eval import run_offline_eval
 
 
@@ -61,8 +61,8 @@ class OfflineEvalTest(unittest.TestCase):
         folder = Path(self.enterContext(TemporaryDirectory()))
         self.enterContext(patch.object(app.state, "offline_eval_summary", None, create=True))
         self.enterContext(patch("eval.routes.run_offline_eval", partial(run_offline_eval, work_dir=folder)))
-        client = TestClient(app)
-        self.addCleanup(client.close)
+        api_root = Path(self.enterContext(TemporaryDirectory()))
+        client = self.enterContext(isolated_client(app, api_root))
 
         self.assertEqual(client.get("/api/eval/summary").status_code, 404)
         empty = client.get("/api/eval/summary", params={"allow_empty": "true"})

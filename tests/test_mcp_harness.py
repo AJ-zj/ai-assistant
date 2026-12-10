@@ -12,7 +12,6 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.tools import StructuredTool
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
@@ -20,6 +19,7 @@ from langgraph.types import Command
 
 from agent.graph import build_agent_graph
 from app_server import app
+from tests.auth_fixture import isolated_client
 from db_server import mcp_repository
 from db_server.base import _schema, connect_db
 from tools.mcp_manager import load_mcp_tools
@@ -68,15 +68,11 @@ class EchoModel:
 class MCPHarnessTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.root = Path(self.enterContext(TemporaryDirectory()))
-        self.db_path = self.root / "registry.sqlite"
-        self.enterContext(patch("db_server.base.DB_PATH", self.db_path))
-        self.enterContext(patch("knowledgebase_server.knowledge_route.FILE_STORAGE_DIR", self.root / "files"))
-        self.enterContext(patch("knowledgebase_server.vector_store.KB_DIR", self.root / "knowledgebases"))
         self.enterContext(patch.dict(os.environ, {"MCP_ENABLED": "true", "SILICONFLOW_API_KEY": ""}))
         self.script = self.root / "mcp_test_server.py"
         self.script.write_text(textwrap.dedent(SERVER_SCRIPT), encoding="utf-8")
         self.calls = self.root / "calls.log"
-        self.client = self.enterContext(TestClient(app))
+        self.client = self.enterContext(isolated_client(app, self.root))
         self.secret = "test-secret-5a15b03e"
         self.payload = {
             "name": "test_server", "transport": "stdio",
@@ -190,4 +186,4 @@ class MCPHarnessTest(unittest.IsolatedAsyncioTestCase):
             row = db.execute("SELECT content, telemetry_json, turn_id FROM chat_messages").fetchone()
             self.assertEqual(tuple(row), ("之前的问题", "{}", None))
             self.assertEqual(db.execute("SELECT COUNT(*) FROM mcp_servers").fetchone()[0], 0)
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 3)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 4)

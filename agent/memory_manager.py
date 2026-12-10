@@ -214,6 +214,11 @@ class MemoryManager:
         with connect_db(self.db_path) as db:
             return _stats(repository.retention_rows(db), current)
 
+    def get_memory(self, memory_id: str) -> dict | None:
+        with connect_db(self.db_path) as db:
+            row = repository.get_item(db, memory_id)
+            return _public_item(row, _utc(None)) if row is not None else None
+
     def list_memories(self, *, status="active", category=None, q=None, now=None) -> dict:
         current = _utc(now)
         query = _normalized(q) if q else ""

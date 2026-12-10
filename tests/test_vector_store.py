@@ -107,7 +107,7 @@ class VectorStoreTest(unittest.TestCase):
             ),
         ]
         self.assertEqual(vs.add_documents("测试库", docs, embeddings=self.embedder), 2)
-        self.assertTrue((self.root / "测试库" / "index.sqlite").is_file())
+        self.assertTrue((self.root / "default" / "测试库" / "index.sqlite").is_file())
 
         hits = vs.hybrid_search("测试库", "千川", k=2, embeddings=self.embedder)
         self.assertEqual(len(hits), 2)
@@ -140,7 +140,7 @@ class VectorStoreTest(unittest.TestCase):
         status = vs.get_vector_backend_status()
         self.assertEqual(status["backend"], "sqlite-vec")
         self.assertTrue(status["version"])
-        with closing(sqlite3.connect(self.root / "native" / "index.sqlite")) as db:
+        with closing(sqlite3.connect(self.root / "default" / "native" / "index.sqlite")) as db:
             self.assertTrue(vs._load_sqlite_vec(db))
             sql = db.execute("SELECT sql FROM sqlite_master WHERE name = 'chunks_vec'").fetchone()[0]
             self.assertIn("USING vec0", sql)
@@ -155,7 +155,7 @@ class VectorStoreTest(unittest.TestCase):
         self.assertAlmostEqual(hits[1]["score"], 0.0)
 
         self.assertEqual(vs.delete_by_source("native", "target.txt"), 1)
-        with closing(sqlite3.connect(self.root / "native" / "index.sqlite")) as db:
+        with closing(sqlite3.connect(self.root / "default" / "native" / "index.sqlite")) as db:
             self.assertTrue(vs._load_sqlite_vec(db))
             self.assertEqual(db.execute("SELECT chunk_id FROM chunks_vec").fetchall(), [(2,)])
 
@@ -183,7 +183,7 @@ class VectorStoreTest(unittest.TestCase):
         with patch.object(vs, "_load_sqlite_vec", return_value=False):
             vs.add_documents("legacy", [doc], embeddings=self.embedder)
             self.assertEqual(vs.get_vector_backend_status()["backend"], "numpy")
-        with closing(sqlite3.connect(self.root / "legacy" / "index.sqlite")) as db, db:
+        with closing(sqlite3.connect(self.root / "default" / "legacy" / "index.sqlite")) as db, db:
             db.execute("DROP TABLE chunks_vec_state")
             self.assertEqual(db.execute("SELECT length(embedding) FROM chunks").fetchone(), (8,))
         hits = vs.hybrid_search("legacy", "千川", mode="vector", embeddings=self.embedder)
@@ -201,7 +201,7 @@ class VectorStoreTest(unittest.TestCase):
         self.assertAlmostEqual(hits[0]["vector_score"], 1.0)
         hits = vs.hybrid_search("models", "千川", mode="vector", embeddings=self.embedder)
         self.assertEqual([hit["sources"] for hit in hits], ["old.txt"])
-        with closing(sqlite3.connect(self.root / "models" / "index.sqlite")) as db:
+        with closing(sqlite3.connect(self.root / "default" / "models" / "index.sqlite")) as db:
             self.assertTrue(vs._load_sqlite_vec(db))
             self.assertEqual(db.execute("SELECT dimension, ready FROM chunks_vec_state").fetchone(), (3, 1))
             self.assertEqual(db.execute("SELECT chunk_id FROM chunks_vec").fetchall(), [(2,)])

@@ -9,6 +9,7 @@ from fastapi.concurrency import run_in_threadpool
 from langchain_core.tools import ToolException
 from pydantic import BaseModel, Field, model_validator
 
+from auth.security import current_identity
 from db_server import mcp_repository as repository
 from tools.mcp_manager import discover_tools, named_tool_definitions
 from utils.http_origin import require_same_origin
@@ -77,7 +78,18 @@ def list_servers():
 
 @mcp_router.post("/servers")
 def save_server(payload: MCPServerInput):
+    actor = current_identity()
+    if payload.transport == "stdio" and (actor is None or actor.role != "admin"):
+        raise HTTPException(403, "仅管理员可以配置本机 MCP 命令")
     return repository.public_server(repository.save_server(payload.model_dump()))
+
+
+@mcp_router.get("/servers/{name}")
+def get_server(name: str):
+    server = repository.get_server(name)
+    if server is None:
+        raise HTTPException(404, "MCP Server 不存在")
+    return repository.public_server(server)
 
 
 @mcp_router.post("/servers/{name}/sync")

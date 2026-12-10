@@ -12,7 +12,6 @@ from unittest.mock import Mock, patch
 import httpx
 import pymupdf
 import requests
-from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage, AIMessageChunk, ToolMessage
 from langchain_core.tools import StructuredTool
 from langsmith import Client as LangSmithClient
@@ -22,10 +21,8 @@ from PIL import Image
 from agent import telemetry, vision
 from agent.graph import build_agent_graph
 from app_server import app
+from tests.auth_fixture import isolated_client
 from chat import chat_routes
-from config import setting
-from db_server import base
-from knowledgebase_server import knowledge_route, vector_store
 from knowledgebase_server.loader.load import DataLoader
 
 
@@ -207,19 +204,11 @@ class VisionTests(unittest.TestCase):
 class TraceAndAttachmentAPITests(unittest.TestCase):
     def setUp(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="sterlet-phase5b-")))
-        self.enterContext(patch.dict(os.environ, {
-            **OFFLINE_ENV,
-            "CHECKPOINT_DB_PATH": str(root / "checkpoints.sqlite"),
-            "WORKSPACE_MEMORY_PATH": str(root / "memory.md"),
-        }))
-        self.enterContext(patch.object(base, "DB_PATH", root / "app.sqlite"))
-        self.enterContext(patch.object(setting, "WORKSPACE_MEMORY_PATH", root / "memory.md"))
-        self.enterContext(patch.object(knowledge_route, "FILE_STORAGE_DIR", root / "files"))
-        self.enterContext(patch.object(vector_store, "KB_DIR", root / "knowledgebases"))
+        self.enterContext(patch.dict(os.environ, OFFLINE_ENV))
         recorder = telemetry.TraceRecorder()
         self.enterContext(patch.object(telemetry, "TRACE_RECORDER", recorder))
         self.enterContext(patch("app_server.TRACE_RECORDER", recorder))
-        self.client = self.enterContext(TestClient(app))
+        self.client = self.enterContext(isolated_client(app, root))
 
     def _mock_model(self, model, tool_list=None):
         def factory(**options):

@@ -14,6 +14,7 @@ from agent.context_manager import DEFAULT_CONTEXT_BUDGET, estimate_tokens
 from agent.telemetry import merge_usage
 from config import setting
 from db_server import base
+from db_server.ownership import owner_file
 
 
 ApprovalMode = Literal["auto", "ask_sensitive", "ask_all"]
@@ -46,8 +47,8 @@ def release_session(session_id: str) -> None:
 def checkpoint_path() -> Path:
     configured = setting.get_env("CHECKPOINT_DB_PATH") or setting.CHECKPOINT_DB_PATH
     if configured == setting.DEFAULT_CHECKPOINT_DB_PATH:
-        return Path(base.DB_PATH).with_name("checkpoints.sqlite")
-    return Path(configured)
+        return owner_file(Path(base.DB_PATH).with_name("checkpoints.sqlite"))
+    return owner_file(Path(configured))
 
 
 @asynccontextmanager

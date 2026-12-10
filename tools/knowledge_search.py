@@ -5,6 +5,9 @@ from pathlib import Path
 
 from langchain_core.embeddings import Embeddings
 
+from auth.security import current_identity, owner_id
+from db_server.audit_repository import record
+from db_server.base import connect_db
 from knowledgebase_server.reranker import rerank_hits
 from knowledgebase_server.vector_store import search_all_kbs_docs, search_kb_docs
 
@@ -22,6 +25,7 @@ class KnowledgeSearch:
         if not online_rerank:
             self._retrieval_options["online_rerank"] = False
         self._online_rerank = online_rerank
+        self._use_catalog = kb_dir is None
 
     def search(
         self, query: str, kb_name: str | None = None, kb_scope: list[str] | None = None,
@@ -35,6 +39,21 @@ class KnowledgeSearch:
         scoped = bool(scope) and scope != ["all"]
         if kb_name and scoped and kb_name not in scope:
             raise ValueError("该知识库超出本次会话的检索范围")
+
+        if self._use_catalog and current_identity() is not None:
+            # The registered libraries for this owner are authoritative, including
+            # when the caller selected "all" and when there are no libraries.
+            with connect_db() as db:
+                owned = {row[0] for row in db.execute(
+                    "SELECT kb_name FROM knowledge_base WHERE owner_id=?", (owner_id(),)
+                )}
+                requested = [kb_name] if kb_name else scope if scoped else sorted(owned)
+                if any(name not in owned for name in requested):
+                    record(db, "search_kb", "knowledge_base", kb_name, status="denied")
+                    return "该知识库不存在或无权访问", []
+                record(db, "search_kb", "knowledge_base", kb_name)
+            scope = requested
+            scoped = True
 
         search_queries = list(dict.fromkeys([query, *(part.strip() for part in queries or [])]))
         alternatives = [part for part in search_queries[1:] if part]

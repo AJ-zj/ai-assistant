@@ -7,7 +7,13 @@ import re
 from collections import Counter
 from collections.abc import Iterator
 from contextlib import AsyncExitStack, asynccontextmanager
+from time import monotonic
 from typing import Any
+
+try:
+    import httpx2 as mcp_http
+except ImportError:  # Earlier MCP SDKs use httpx.
+    import httpx as mcp_http
 
 from anyio import fail_after, to_thread
 from langchain_core.tools import StructuredTool, ToolException
@@ -16,7 +22,9 @@ from mcp.client.stdio import stdio_client
 from mcp.types import CallToolResult, PaginatedRequestParams
 from pydantic import ConfigDict, Field, create_model
 
+from auth.security import current_identity
 from db_server import mcp_repository
+from tools.web_fetch import _parse_url, _resolve_url
 
 
 MCP_TIMEOUT_SECONDS = 20
@@ -24,12 +32,38 @@ MAX_TOOL_NAME_LENGTH = 64
 _INVALID_NAME_CHARACTERS = re.compile(r"[^a-zA-Z0-9_-]")
 
 
+class _PublicMCPTransport(mcp_http.AsyncHTTPTransport):
+    """Pin each connection, including SSE callbacks and redirects, to a verified public IP."""
+
+    async def handle_async_request(self, request):
+        url = _parse_url(str(request.url))
+        addresses = await to_thread.run_sync(_resolve_url, url, monotonic() + MCP_TIMEOUT_SECONDS)
+        pinned = mcp_http.Request(
+            request.method, request.url.copy_with(host=addresses[0]), headers=request.headers,
+            stream=request.stream,
+            extensions={**request.extensions, "sni_hostname": url.raw_host.decode("ascii")},
+        )
+        return await super().handle_async_request(pinned)
+
+
+def _public_client(headers=None, timeout=None, auth=None):
+    return mcp_http.AsyncClient(
+        headers=headers, timeout=timeout or MCP_TIMEOUT_SECONDS, auth=auth, trust_env=False,
+        transport=_PublicMCPTransport(trust_env=False, limits=mcp_http.Limits(max_keepalive_connections=0)),
+        follow_redirects=True,
+    )
+
+
 @asynccontextmanager
 async def _session(server: dict, timeout: float):
     with fail_after(timeout):
         async with AsyncExitStack() as stack:
             transport = server["transport"]
+            actor = current_identity()
+            restricted = actor is not None and actor.role != "admin"
             if transport == "stdio":
+                if restricted:
+                    raise ToolException("仅管理员可以运行本机 MCP 命令")
                 params = StdioServerParameters(
                     command=server["command"], args=server.get("args", []), env=server.get("env") or None,
                 )
@@ -38,11 +72,15 @@ async def _session(server: dict, timeout: float):
             elif transport == "streamable_http":
                 from mcp.client.streamable_http import streamable_http_client
 
-                channels = await stack.enter_async_context(streamable_http_client(server["url"]))
+                options = {}
+                if restricted:
+                    options["http_client"] = await stack.enter_async_context(_public_client())
+                channels = await stack.enter_async_context(streamable_http_client(server["url"], **options))
             elif transport == "sse":
                 from mcp.client.sse import sse_client
 
-                channels = await stack.enter_async_context(sse_client(server["url"], timeout=timeout))
+                options = {"httpx_client_factory": _public_client} if restricted else {}
+                channels = await stack.enter_async_context(sse_client(server["url"], timeout=timeout, **options))
             else:
                 raise ValueError("不支持的 MCP 传输方式")
             session = await stack.enter_async_context(ClientSession(channels[0], channels[1]))

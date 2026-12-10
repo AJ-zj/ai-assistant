@@ -7,13 +7,11 @@ from pathlib import Path
 from unittest.mock import patch
 
 import httpx
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
 from langchain_core.documents import Document
 
-from db_server import base
+from app_server import app
+from tests.auth_fixture import isolated_client
 from knowledgebase_server import reranker, vector_store
-from knowledgebase_server.knowledge_route import kb_router
 from tools.tools_select import knowledge_search_tool
 
 
@@ -86,18 +84,14 @@ class RerankerTest(unittest.TestCase):
         self.assertTrue(all(item["rerank_score"] is not None for item in citations))
 
     def test_both_search_routes_default_to_rerank_and_allow_opt_out(self):
-        app = FastAPI()
-        app.include_router(kb_router)
-        with (
-            patch.object(vector_store, "KB_DIR", self.root / "knowledgebases"),
-            patch.object(base, "DB_PATH", self.root / "metadata.sqlite"),
-            TestClient(app) as client,
-        ):
+        with isolated_client(app, self.root) as client:
             response = client.post("/knowledgebase/create_kb", json={"kb_name": "guide"})
             self.assertEqual(response.status_code, 200, response.text)
-            vector_store.add_documents("guide", [
-                Document(page_content="员工手册规定年假申请流程。", metadata={"source": "manual.txt"}),
-            ], lexical_only=True)
+            upload = client.post(
+                "/knowledgebase/upload_docs", data={"kb_name": "guide"},
+                files={"files": ("manual.txt", "员工手册规定年假申请流程。".encode(), "text/plain")},
+            )
+            self.assertEqual(upload.json()["success"], 1, upload.text)
 
             for route, payload in (
                 ("search_kb", {"kb_name": "guide", "query": "年假申请"}),

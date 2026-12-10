@@ -2,6 +2,7 @@ import { initChat } from "./chat.js";
 import { initKnowledge } from "./knowledge.js";
 import { initHarness } from "./harness.js";
 import { initMemory } from "./memory.js";
+import { accountFetch, initAccount } from "./auth.js";
 
 const byId = (id) => document.getElementById(id);
 const svgNamespace = "http://www.w3.org/2000/svg";
@@ -23,7 +24,7 @@ function icon(name) {
 }
 
 async function api(path, options) {
-  const response = await fetch(path, options);
+  const response = await accountFetch(path, options);
   const data = await response.json().catch(() => null);
   if (!response.ok) {
     const details = data?.detail ?? data?.msg ?? data?.message;
@@ -200,6 +201,7 @@ function formatTokenUsage(usage) {
 const shared = { api, el, icon, openDialog, notify, formatTokenUsage };
 const chat = initChat({
   ...shared,
+  accountFetch,
   onSessionOpen: () => showView("chat"),
   onDataChanged: () => void refreshStatus(),
 });
@@ -361,12 +363,27 @@ byId("system-panel").addEventListener("click", async () => {
   else content.prepend(el("p", "dialog-description", statusData ? "实时状态获取失败，正在显示上次结果。" : "系统状态暂不可用。"));
 });
 
-void chat.loadSessions();
-void refreshScope();
-void refreshStatus();
-setInterval(() => {
-  if (!document.hidden) void refreshStatus();
-}, 20000);
-document.addEventListener("visibilitychange", () => {
-  if (!document.hidden) void refreshStatus();
-});
+const startAccount = initAccount(shared);
+async function enterWorkspace() {
+  try {
+    await startAccount();
+    workspace.hidden = false;
+    void chat.loadSessions();
+    void refreshScope();
+    void refreshStatus();
+    const refreshWhenVisible = () => {
+      if (!document.hidden) void refreshStatus();
+    };
+    setInterval(refreshWhenVisible, 20000);
+    document.addEventListener("visibilitychange", refreshWhenVisible);
+  } catch {
+    const content = el("div", "account-stack");
+    content.append(el("p", "", "无法读取工作区状态，请检查服务连接。"));
+    const retry = el("button", "btn btn-primary", "重新连接");
+    content.append(retry);
+    const {dialog} = openDialog({title: "工作区未连接", content});
+    dialog.addEventListener("close", () => void enterWorkspace(), {once: true});
+    retry.addEventListener("click", () => dialog.close());
+  }
+}
+void enterWorkspace();

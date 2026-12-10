@@ -16,6 +16,9 @@ from langchain_core.documents import Document
 from langchain_core.embeddings import Embeddings
 from langchain_openai import OpenAIEmbeddings
 
+from auth.security import current_identity, owner_id
+from db_server import base
+from db_server.knowledge_base_repository import READABLE_DOCUMENT
 from config.setting import DEFAULT_BASE_URL, KB_DIR, TIME_OUT, get_env
 from .loader.load import safe_filename, validate_path_component
 from .reranker import chunk_key, rerank_hits
@@ -79,7 +82,7 @@ def safe_child_path(root: str | Path, name: str) -> Path:
 
 
 def kb_path(kb_name: str, *, kb_dir: str | Path | None = None) -> Path:
-    return safe_child_path(KB_DIR if kb_dir is None else kb_dir, kb_name)
+    return safe_child_path(safe_child_path(KB_DIR if kb_dir is None else kb_dir, owner_id()), kb_name)
 
 
 def _index_path(kb_name: str, *, kb_dir: str | Path | None = None) -> Path:
@@ -330,27 +333,54 @@ def delete_by_source(kb_name: str, file_name: str) -> int:
         return len(deleted)
 
 
-def _has_embeddings(index: Path) -> bool:
+def _document_filter(db: sqlite3.Connection, kb_name: str | None) -> tuple[str, tuple]:
+    if kb_name is None:
+        return "1", ()
+    # Read metadata and chunks in one SQLite read transaction; an untracked file
+    # has no matching document and is never a retrieval candidate.
+    metadata = Path(base.DB_PATH).resolve().as_uri() + "?mode=ro"
+    db.execute("ATTACH DATABASE ? AS catalog", (metadata,))
+    return f"""filename IN (
+        SELECT d.filename FROM catalog.kb_documents d
+        WHERE d.owner_id = ? AND d.kb_name = ? AND {READABLE_DOCUMENT}
+    )""", (owner_id(), kb_name, owner_id())
+
+
+def _has_embeddings(index: Path, scope: str | None) -> bool:
     with _connect(index, readonly=True) as db:
-        return db is not None and _has_table(db, "chunks") and db.execute(
-            "SELECT 1 FROM chunks WHERE embedding IS NOT NULL LIMIT 1"
+        if db is None or not _has_table(db, "chunks"):
+            return False
+        predicate, params = _document_filter(db, scope)
+        return db.execute(
+            f"SELECT 1 FROM chunks WHERE embedding IS NOT NULL AND {predicate} LIMIT 1", params
         ).fetchone() is not None
 
 
 def _read_search_rows(
-    index: Path, vector: np.ndarray | None, *, max_vector_hits: int | None, unique: bool,
+    index: Path, vector: np.ndarray | None, *, max_vector_hits: int | None, unique: bool, scope: str | None,
 ) -> tuple[list[sqlite3.Row], dict[int, float]]:
     with _connect(index, readonly=True) as db:
         if db is None:
             return [], {}
-        # Chunk rows and their vector scores must refer to the same read snapshot.
+        predicate, params = _document_filter(db, scope)
         db.execute("BEGIN")
         if not _has_table(db, "chunks"):
             return [], {}
-        rows = db.execute("""
+        rows = db.execute(f"""
             SELECT id, source, page, chunk_index, content, metadata, term_frequency, token_count
-            FROM chunks ORDER BY id
-        """).fetchall()
+            FROM chunks WHERE {predicate} ORDER BY id
+        """, params).fetchall()
+        if vector is not None and scope is not None and len(rows) != db.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]:
+            # vec0 KNN normally scores the entire index. For a restricted corpus
+            # apply the document predicate before computing any vector distances.
+            if _load_sqlite_vec(db):
+                scores = _cosine_scores(db.execute(f"""
+                    SELECT id, vec_distance_cosine(embedding, ?) FROM chunks
+                    WHERE length(embedding) = ? AND {predicate}
+                """, (vector.tobytes(), vector.nbytes, *params)))
+            else:
+                scores = _numpy_vector_scores(db, vector, predicate, params)
+            return rows, scores
         if vector is None:
             return rows, {}
         distinct_keys = None
@@ -451,10 +481,16 @@ def _vector_scores(
     native = _native_vector_scores(db, vector, max_hits=max_hits, distinct_keys=distinct_keys)
     if native is not None:
         return native
+    return _numpy_vector_scores(db, vector, "1", ())
+
+
+def _numpy_vector_scores(
+    db: sqlite3.Connection, vector: np.ndarray, predicate: str, params: tuple,
+) -> dict[int, float]:
     return {
         chunk_id: float(np.clip(np.dot(vector, np.frombuffer(blob, dtype="<f4")), -1, 1))
         for chunk_id, blob in db.execute(
-            "SELECT id, embedding FROM chunks WHERE length(embedding) = ?", (vector.nbytes,)
+            f"SELECT id, embedding FROM chunks WHERE length(embedding) = ? AND {predicate}", (vector.nbytes, *params)
         )
     }
 
@@ -489,13 +525,15 @@ def _search(
         (name, path) for name in names if (path := _index_path(name, kb_dir=kb_dir)).is_file()
     ]
     vector = None
-    if mode != "bm25" and any(_has_embeddings(path) for _, path in indexes):
+    enforce_acl = kb_dir is None and current_identity() is not None
+    if mode != "bm25" and any(_has_embeddings(path, name if enforce_acl else None) for name, path in indexes):
         vector = _query_vector(query, embeddings)
     rows = []
     vectors = {}
     for name, path in indexes:
         indexed_rows, indexed_vectors = _read_search_rows(
             path, vector, max_vector_hits=k if mode == "vector" else None, unique=unique,
+            scope=name if enforce_acl else None,
         )
         vectors.update(
             (i, indexed_vectors[row["id"]])
@@ -580,7 +618,7 @@ def search_all_kbs_docs(
     kb_dir: str | Path | None = None, online_rerank: bool = True,
 ) -> list[dict]:
     if kb_names is None:
-        root = Path(KB_DIR if kb_dir is None else kb_dir)
+        root = safe_child_path(KB_DIR if kb_dir is None else kb_dir, owner_id())
         kb_names = sorted(
             entry.name for entry in root.iterdir()
             if entry.is_dir() and not entry.name.startswith(".") and not entry.is_symlink()
@@ -598,8 +636,9 @@ def list_doc_chunks(kb_name: str, filename: str, *, limit: int = 100, offset: in
     with _connect(index, readonly=True) as db:
         if db is None or not _has_table(db, "chunks"):
             return []
-        rows = db.execute("""
+        predicate, params = _document_filter(db, kb_name if current_identity() is not None else None)
+        rows = db.execute(f"""
             SELECT source, page, chunk_index, content, metadata FROM chunks
-            WHERE filename = ? ORDER BY chunk_index, id LIMIT ? OFFSET ?
-        """, (safe_filename(filename), limit, offset)).fetchall()
+            WHERE filename = ? AND {predicate} ORDER BY chunk_index, id LIMIT ? OFFSET ?
+        """, (safe_filename(filename), *params, limit, offset)).fetchall()
     return [_chunk_result(kb_name, row) for row in rows]

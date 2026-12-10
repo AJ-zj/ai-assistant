@@ -11,6 +11,8 @@ from time import perf_counter_ns
 
 from opentelemetry import trace
 
+from auth.security import owner_id
+
 
 TRACER = trace.get_tracer("sterlet.agent")
 TOKEN_FIELDS = ("input_tokens", "output_tokens", "total_tokens")
@@ -39,12 +41,15 @@ class TraceRecorder:
 
     def recent(self, limit: int = 20) -> list[dict]:
         with self._lock:
-            ordered = sorted(reversed(self._traces), key=lambda item: item["started_at"], reverse=True)
+            owner = owner_id()
+            own = (item for item in reversed(self._traces) if item["owner_id"] == owner)
+            ordered = sorted(own, key=lambda item: item["started_at"], reverse=True)
             return deepcopy(ordered[:max(0, limit)])
 
     def __len__(self) -> int:
         with self._lock:
-            return len(self._traces)
+            owner = owner_id()
+            return sum(item["owner_id"] == owner for item in self._traces)
 
 
 TRACE_RECORDER = TraceRecorder()
@@ -117,6 +122,7 @@ class TurnTrace:
     def __init__(self, session_id: str, recorder: TraceRecorder):
         self._root = _RecordedSpan("sterlet.turn", turn=self)
         self._session_id = session_id
+        self._owner_id = owner_id()
         self._recorder = recorder
         self._children: list[_RecordedSpan] = []
         self._lock = Lock()
@@ -156,6 +162,7 @@ class TurnTrace:
                 tools.append(attributes["tool"])
         self._recorder._append({
             "trace_id": self.trace_id,
+            "owner_id": self._owner_id,
             "session_id": self._session_id,
             "started_at": root["started_at"],
             "duration_ms": root["duration_ms"],

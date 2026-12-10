@@ -20,6 +20,24 @@ function sizeLabel(bytes) {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+async function rasterizeChart(svgBlob) {
+  const url = URL.createObjectURL(svgBlob);
+  try {
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+    const canvas = document.createElement('canvas');
+    const scale = Math.min(1, 4096 / Math.max(1, image.naturalWidth, image.naturalHeight));
+    canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+    canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height);
+    return await new Promise((resolve, reject) =>
+      canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error('图表转换失败')), 'image/png'));
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
 function scopeLabel(scope = ALL_SCOPE) {
   if (!scope.length || scope.includes('all')) return '全部知识库';
   if (scope.includes(GENERAL_SCOPE)) return '仅通用对话与工具';
@@ -64,7 +82,7 @@ export async function readEvents(response, onEvent) {
   }
 }
 
-export function initChat({api, el, icon, openDialog, notify, formatTokenUsage, onSessionOpen, onDataChanged}) {
+export function initChat({api, accountFetch, el, icon, openDialog, notify, formatTokenUsage, onSessionOpen, onDataChanged}) {
   const byId = id => document.getElementById(id);
   const history = byId('session-list');
   const filter = byId('session-filter');
@@ -96,6 +114,15 @@ export function initChat({api, el, icon, openDialog, notify, formatTokenUsage, o
   let loadingSession = false;
   let sessionRequest = 0;
   let historyRequest = 0;
+  const chartUrls = new Map();
+  new MutationObserver(() => {
+    for (const [card, url] of chartUrls) {
+      if (!card.isConnected) {
+        URL.revokeObjectURL(url);
+        chartUrls.delete(card);
+      }
+    }
+  }).observe(messages, {childList: true, subtree: true});
 
   function action(label, iconName, handler, className = 'icon-button') {
     const button = el('button', className);
@@ -751,25 +778,24 @@ export function initChat({api, el, icon, openDialog, notify, formatTokenUsage, o
       for (const item of items) {
         const url = safeLink(item.url);
         if (item.type !== 'image' || !url || url.origin !== location.origin ||
-            !/^\/media\/[\w.-]+\.png$/iu.test(url.pathname) || url.search || url.hash) continue;
+            !/^\/media\/[\w.-]+\.(?:png|jpe?g|svg)$/iu.test(url.pathname) || url.search || url.hash) continue;
         const title = item.caption || '生成的图表';
         const card = el('figure', 'media-card');
         const preview = controlButton('', 'media-preview');
         const image = el('img');
-        image.src = url.href;
         image.alt = title;
         image.loading = 'lazy';
+        preview.disabled = true;
         preview.setAttribute('aria-label', `放大查看 ${title}`);
         preview.append(image);
         preview.addEventListener('click', () => {
           const enlarged = el('img', 'media-enlarged');
-          enlarged.src = url.href;
+          enlarged.src = image.src;
           enlarged.alt = title;
           openDialog({title, content: enlarged, className: 'preview-dialog'});
         });
         const caption = el('figcaption', 'media-caption');
         const download = el('a', 'icon-button');
-        download.href = url.href;
         download.download = url.pathname.split('/').at(-1);
         download.title = '下载图表';
         download.setAttribute('aria-label', `下载 ${title}`);
@@ -777,6 +803,27 @@ export function initChat({api, el, icon, openDialog, notify, formatTokenUsage, o
         caption.append(el('span', '', title), download);
         card.append(preview, caption);
         media.append(card);
+        void (async () => {
+          try {
+            const response = await accountFetch(url.pathname);
+            if (!response.ok) throw new Error();
+            let blob = await response.blob();
+            if (!['image/png', 'image/jpeg', 'image/svg+xml'].includes(blob.type)) throw new Error();
+            if (blob.type === 'image/svg+xml') {
+              // A blob: URL can be opened outside the protected media route.
+              // Keep SVG scripts inactive even when the downloaded image is opened.
+              blob = await rasterizeChart(blob);
+              download.download = download.download.replace(/\.svg$/iu, '.png');
+            }
+            if (!card.isConnected) return;
+            const objectUrl = URL.createObjectURL(blob);
+            chartUrls.set(card, objectUrl);
+            image.src = download.href = objectUrl;
+            preview.disabled = false;
+          } catch {
+            card.replaceChildren(el('figcaption', 'media-caption', '无法读取图表，请检查访问权限。'));
+          }
+        })();
       }
       media.hidden = !media.childElementCount;
     }
@@ -906,7 +953,7 @@ export function initChat({api, el, icon, openDialog, notify, formatTokenUsage, o
     let terminal = false;
     drawComposer();
     try {
-      const response = await fetch(path, {...options, signal: controller.signal});
+      const response = await accountFetch(path, {...options, signal: controller.signal});
       if (activeTurn !== turn) return;
       if (!response.ok) {
         const data = await response.json().catch(() => ({}));

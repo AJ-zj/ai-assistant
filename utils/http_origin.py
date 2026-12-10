@@ -1,4 +1,6 @@
-"""Same-origin protection for browser requests that can run local tools."""
+"""Browser Origin checks complement authentication. A CLI without Origin still needs
+a valid Bearer token or API key. Credentials never override a foreign browser Origin.
+"""
 
 from urllib.parse import urlsplit
 

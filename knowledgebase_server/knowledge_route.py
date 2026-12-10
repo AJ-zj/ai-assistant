@@ -1,6 +1,7 @@
 """Knowledge base management and retrieval endpoints."""
 
 import hashlib
+import json
 import logging
 import os
 import sqlite3
@@ -12,7 +13,9 @@ from typing import Annotated, BinaryIO
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field, field_validator
 
+from auth.security import owner_id as current_owner
 from config.setting import FILE_STORAGE_DIR
+from db_server.audit_repository import record
 from db_server.base import connect_db, get_db
 from db_server.knowledge_base_repository import (
     add_kb_to_db,
@@ -22,6 +25,7 @@ from db_server.knowledge_base_repository import (
     get_kb_from_db,
     list_kb_documents,
     list_kb_from_db,
+    set_document_acl,
     upsert_kb_document,
 )
 from .loader.load import (
@@ -31,6 +35,8 @@ from .loader.load import (
     split_documents,
     validate_path_component,
 )
+from . import vector_store
+from .storage_migration import migrate_storage
 from .vector_store import (
     SearchMode,
     attached_index,
@@ -56,9 +62,15 @@ def _path_for_kb(name: str) -> Path:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+def _files_path(name: str) -> Path:
+    return safe_child_path(safe_child_path(FILE_STORAGE_DIR, current_owner()), name)
+
+
 def _require_kb(db: sqlite3.Connection, name: str, status_code: int = 404) -> Path:
     path = _path_for_kb(name)
     if get_kb_from_db(db, name) is None:
+        if db.execute("SELECT 1 FROM knowledge_base WHERE kb_name = ? AND owner_id <> ?", (name, current_owner())).fetchone():
+            raise HTTPException(status_code=403, detail="无权访问该知识库")
         raise HTTPException(status_code=status_code, detail="知识库不存在")
     return path
 
@@ -119,6 +131,7 @@ def create_kb(request: KBCreateRequest, db: Db):
             path.mkdir()
             created = True
             add_kb_to_db(db, name, request.kb_info)
+            record(db, "create_kb", "knowledge_base", name)
             db.commit()
         except BaseException:
             if created:
@@ -145,19 +158,22 @@ def delete_kb(kb_name: str, db: Db):
     with db, ExitStack() as stack:
         db.execute("BEGIN IMMEDIATE")
         index_path = _require_kb(db, kb_name, 400)
-        file_path = safe_child_path(FILE_STORAGE_DIR, kb_name)
+        file_path = _files_path(kb_name)
         for path in (index_path, file_path):
             if path.exists():
                 directory = Path(stack.enter_context(TemporaryDirectory(prefix=".remove-", dir=path.parent)))
                 stack.enter_context(_stage_removal(path, directory / "backup"))
         del_kb_from_db(db, kb_name)
+        record(db, "delete_kb", "knowledge_base", kb_name)
         db.commit()
     return {"message": f"知识库 {kb_name} 已删除"}
 
 
 @kb_router.get("/list_kb")
 @kb_router.get("/list_kbs")
-def list_kb(db: Db):
+def list_kb(db: Db, owner_id: str | None = None):
+    if owner_id is not None and owner_id != current_owner():
+        raise HTTPException(status_code=403, detail="无权列出该租户的知识库")
     return {"knowledgebases": list_kb_from_db(db)}
 
 
@@ -176,9 +192,34 @@ def preview_chunks(
     offset: Annotated[int, Query(ge=0)] = 0,
 ):
     _require_kb(db, kb_name)
-    if get_kb_document(db, kb_name, filename) is None:
+    document = get_kb_document(db, kb_name, filename)
+    if document is None:
         raise HTTPException(status_code=404, detail="文件不存在")
+    if not document["readable"]:
+        raise HTTPException(status_code=403, detail="无权读取该文档")
     return {"chunks": list_doc_chunks(kb_name, filename, limit=limit, offset=offset)}
+
+
+class DocumentACL(BaseModel):
+    allowed_users: list[str] = Field(max_length=1000)
+
+    @field_validator("allowed_users")
+    @classmethod
+    def valid_ids(cls, users: list[str]) -> list[str]:
+        if any(not user.strip() or len(user) > 128 for user in users):
+            raise ValueError("无效的用户 ID")
+        return list(dict.fromkeys(users))
+
+
+@kb_router.patch("/{kb_name}/docs/{filename}/acl")
+def update_acl(kb_name: str, filename: str, acl: DocumentACL, db: Db):
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        _require_kb(db, kb_name)
+        if not set_document_acl(db, kb_name, filename, acl.allowed_users):
+            raise HTTPException(status_code=404, detail="文件不存在")
+        record(db, "acl_update", "kb_document", f"{kb_name}/{filename}")
+    return {"allowed_users": acl.allowed_users}
 
 
 def _copy_upload(source: BinaryIO, destination: Path) -> tuple[int, str]:
@@ -223,10 +264,11 @@ def _persist_upload(
     overlap: int,
     size: int,
     digest: str,
+    acl: DocumentACL | None = None,
 ) -> None:
     rows = _parse_upload(staged_file, filename, chunk_size, overlap)
     with _index_transaction(db, name, 400):
-        file_directory = safe_child_path(FILE_STORAGE_DIR, name)
+        file_directory = _files_path(name)
         file_directory.mkdir(parents=True, exist_ok=True)
         destination = _file_destination(file_directory, filename)
         if destination.is_dir():
@@ -236,6 +278,10 @@ def _persist_upload(
             db, name, filename, file_size=size, file_hash=digest, chunk_count=len(rows),
             chunk_size=chunk_size, overlap=overlap,
         )
+        if acl is not None:
+            set_document_acl(db, name, filename, acl.allowed_users)
+            record(db, "acl_update", "kb_document", f"{name}/{filename}")
+        record(db, "upload_docs", "kb_document", f"{name}/{filename}")
         backup = staged_file.parent / ".previous"
         with _stage_removal(destination, backup):
             try:
@@ -253,7 +299,13 @@ def upload_docs(
     kb_name: Annotated[str, Form(min_length=1)],
     chunk_size: Annotated[int, Form(ge=64, le=1500)] = 400,
     overlap: Annotated[int, Form(ge=0, le=400)] = 60,
+    allowed_users_json: Annotated[str | None, Form(max_length=160000)] = None,
 ):
+    _require_kb(db, kb_name, 400)
+    try:
+        acl = DocumentACL(allowed_users=json.loads(allowed_users_json)) if allowed_users_json is not None else None
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="文档权限必须是用户 ID 数组") from exc
     if overlap >= chunk_size:
         raise HTTPException(status_code=422, detail="重叠长度必须小于切片长度")
     try:
@@ -265,8 +317,7 @@ def upload_docs(
         if extension not in SUPPORTED_EXTENSIONS:
             raise HTTPException(status_code=400, detail=f"不支持的文件类型：{extension}")
 
-    _require_kb(db, kb_name, 400)
-    staging_root = Path(FILE_STORAGE_DIR).resolve()
+    staging_root = safe_child_path(FILE_STORAGE_DIR, current_owner())
     staging_root.mkdir(parents=True, exist_ok=True)
     success_files = []
     failed_files = []
@@ -275,7 +326,7 @@ def upload_docs(
             with TemporaryDirectory(prefix=".upload-", dir=staging_root) as directory:
                 staged_file = Path(directory) / filename
                 size, digest = _copy_upload(file.file, staged_file)
-                _persist_upload(db, kb_name, filename, staged_file, chunk_size, overlap, size, digest)
+                _persist_upload(db, kb_name, filename, staged_file, chunk_size, overlap, size, digest, acl)
             success_files.append(filename)
         except HTTPException as exc:
             failed_files.append({"name": filename, "error": str(exc.detail)})
@@ -299,7 +350,7 @@ def delete_docs(request: DeleteDocsRequest, db: Db):
     failed_files = {}
     for filename in request.file_names:
         try:
-            file_directory = safe_child_path(FILE_STORAGE_DIR, name)
+            file_directory = _files_path(name)
             with _index_transaction(db, name), ExitStack() as stack:
                 destination = _file_destination(file_directory, filename)
                 if destination.is_dir():
@@ -313,6 +364,7 @@ def delete_docs(request: DeleteDocsRequest, db: Db):
                     stack.enter_context(_stage_removal(destination, backup_dir / "backup"))
                 replace_attached_source(db, filename, [])
                 delete_kb_document(db, name, filename)
+                record(db, "delete_docs", "kb_document", f"{name}/{filename}")
                 db.commit()
             success_files.append(filename)
         except (ValueError, HTTPException) as exc:
@@ -326,27 +378,32 @@ def delete_docs(request: DeleteDocsRequest, db: Db):
 @kb_router.post("/search_kb")
 def search_kb(request: KBSearchRequest, db: Db):
     _require_kb(db, request.kb_name)
-    return {"results": search_kb_docs(
+    hits = search_kb_docs(
         request.kb_name, request.query, request.top_k, request.mode, rerank=request.rerank,
-    )}
+    )
+    record(db, "search_kb", "knowledge_base", request.kb_name)
+    return {"results": hits}
 
 
 @kb_router.post("/search_all_kbs")
 def search_all_kbs(request: SearchAllKbsRequest, db: Db):
     names = [row["kb_name"] for row in list_kb_from_db(db)]
-    return {"results": search_all_kbs_docs(
+    hits = search_all_kbs_docs(
         request.query, request.top_k, request.mode, kb_names=names, rerank=request.rerank,
-    )}
+    )
+    record(db, "search_kb", "knowledge_base")
+    return {"results": hits}
 
 
 def migrate_legacy_kbs() -> None:
     """Rebuild indexes for existing source files that predate document tracking."""
     with connect_db() as db:
-        knowledgebases = list_kb_from_db(db)
+        migrated = migrate_storage(db, Path(vector_store.KB_DIR), Path(FILE_STORAGE_DIR))
+        knowledgebases = [kb for kb in list_kb_from_db(db) if kb["kb_name"] in migrated]
     for knowledgebase in knowledgebases:
         name = knowledgebase["kb_name"]
         try:
-            directory = safe_child_path(FILE_STORAGE_DIR, name)
+            directory = _files_path(name)
         except ValueError:
             _LOG.warning("旧知识库路径验证失败")
             continue

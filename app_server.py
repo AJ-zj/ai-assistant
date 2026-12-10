@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 from importlib.util import find_spec
 from pathlib import Path
 
-from fastapi import FastAPI, Query, Request
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -16,14 +16,19 @@ from agent.memory_manager import MemoryManager
 from agent.memory_routes import memory_router, workspace_memory_configured
 from agent.telemetry import TRACE_RECORDER
 from agent.vision import vision_status
+from auth.routes import audit_router, router as auth_router
+from auth.security import IdentityMiddleware, current_identity, owner_id
 from chat.chat_routes import chat_router
-from config.setting import MEDIA_DIR, configure_langsmith, get_runtime_status, langsmith_configured, mcp_enabled
+from config.setting import (
+    MEDIA_DIR, allow_registration, auth_required, configure_langsmith, get_env, get_runtime_status,
+    jwt_secret, langsmith_configured, mcp_enabled,
+)
 from db_server.base import connect_db
 from db_server.knowledge_base_repository import list_kb_from_db
 from eval.routes import eval_router
 from knowledgebase_server.knowledge_route import kb_router, migrate_legacy_kbs
 from knowledgebase_server.reranker import get_rerank_status
-from knowledgebase_server.vector_store import get_vector_backend_status
+from knowledgebase_server.vector_store import get_vector_backend_status, safe_child_path
 from tools.code_interpreter import get_sandbox_status
 from tools.mcp_manager import get_mcp_status
 from tools.mcp_routes import mcp_router
@@ -37,6 +42,8 @@ WEBUI_DIR = Path(__file__).resolve().parent / "webui" / "static"
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    if auth_required():
+        jwt_secret()
     configure_langsmith()
     await run_in_threadpool(migrate_legacy_kbs)
     yield
@@ -60,10 +67,11 @@ async def general_exception_handler(request: Request, exc: Exception):
     return JSONResponse(status_code=500, content={"code": 500, "msg": "服务器内部错误"})
 
 
+app.add_middleware(IdentityMiddleware)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
+    allow_origins=[s.strip() for s in get_env("CORS_ORIGINS").split(",") if s.strip() and s.strip() != "*"],
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -72,21 +80,29 @@ app.include_router(kb_router)
 app.include_router(mcp_router)
 app.include_router(eval_router)
 app.include_router(memory_router)
+app.include_router(auth_router)
+app.include_router(audit_router)
 
 
-class ChartFiles(StaticFiles):
-    async def check_config(self):
-        if Path(self.directory).exists():
-            await super().check_config()
+@app.get("/media/{filename}", response_class=FileResponse)
+def chart_file(filename: str):
+    with connect_db() as db:
+        if not db.execute("SELECT 1 FROM media_files WHERE filename=? AND owner_id=?",
+                          (filename, owner_id())).fetchone():
+            raise HTTPException(403, "无权访问此图表")
+    try:
+        path = safe_child_path(MEDIA_DIR, filename)
+    except ValueError:
+        raise HTTPException(403, "无权访问此图表") from None
+    types = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".svg": "image/svg+xml"}
+    if path.suffix.lower() not in types or not path.is_file():
+        raise HTTPException(404, "图表不存在")
+    return FileResponse(path, media_type=types[path.suffix.lower()], headers={
+        "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "sandbox; default-src 'none'; style-src 'unsafe-inline'",
+    })
 
-    async def get_response(self, path, scope):
-        response = await super().get_response(path, scope)
-        response.headers["X-Content-Type-Options"] = "nosniff"
-        response.headers["Content-Security-Policy"] = "sandbox; default-src 'none'; style-src 'unsafe-inline'"
-        return response
 
-
-app.mount("/media", ChartFiles(directory=MEDIA_DIR, check_dir=False), name="media")
 app.mount("/static", StaticFiles(directory=WEBUI_DIR, check_dir=False), name="static")
 
 
@@ -98,7 +114,7 @@ async def root():
         headers={
             "Content-Security-Policy": (
                 "default-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; "
-                "object-src 'none'; img-src 'self' data:"
+                "object-src 'none'; img-src 'self' data: blob:"
             ),
             "X-Content-Type-Options": "nosniff",
         },
@@ -122,7 +138,13 @@ def health():
 
 @app.get("/api/status")
 def runtime_status():
+    with connect_db() as db:
+        public = {"auth_required": auth_required(), "allow_registration": allow_registration(),
+                  "has_users": bool(db.execute("SELECT 1 FROM users LIMIT 1").fetchone())}
+    if current_identity() is None:
+        return public
     status = get_runtime_status()
+    status.update(public)
     with connect_db() as db:
         knowledge_bases = list_kb_from_db(db)
     status["knowledge_base"] = {

@@ -4,7 +4,10 @@ import json
 from urllib.parse import urlsplit, urlunsplit
 from uuid import uuid4
 
+from auth.security import owner_id
+from .audit_repository import record
 from .base import TIMESTAMP, connect_db
+from .ownership import check_owner
 
 
 def _json(value) -> str:
@@ -22,7 +25,10 @@ def _server(row) -> dict | None:
 
 
 def _get(db, name: str) -> dict | None:
-    return _server(db.execute("SELECT * FROM mcp_servers WHERE name = ?", (name,)).fetchone())
+    check_owner(db, "mcp_servers", name)
+    return _server(db.execute(
+        "SELECT * FROM mcp_servers WHERE name = ? AND owner_id = ?", (name, owner_id()),
+    ).fetchone())
 
 
 def get_server(name: str) -> dict | None:
@@ -31,9 +37,11 @@ def get_server(name: str) -> dict | None:
 
 
 def list_servers(*, enabled_only: bool = False) -> list[dict]:
-    query = "SELECT * FROM mcp_servers WHERE enabled = 1" if enabled_only else "SELECT * FROM mcp_servers"
+    query = "SELECT * FROM mcp_servers WHERE owner_id = ?"
+    if enabled_only:
+        query += " AND enabled = 1"
     with connect_db() as db:
-        return [_server(row) for row in db.execute(query + " ORDER BY name")]
+        return [_server(row) for row in db.execute(query + " ORDER BY name", (owner_id(),))]
 
 
 def redact_secrets(value, env: dict[str, str]):
@@ -76,15 +84,15 @@ def save_server(config: dict) -> dict:
             return _set_policy(db, name, config["enabled"], config["approval_policy"])
         db.execute(
             f"""INSERT INTO mcp_servers
-                (name, transport, command, args_json, env_json, url, enabled, approval_policy, config_version)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                (name, transport, command, args_json, env_json, url, enabled, approval_policy, config_version, owner_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(name) DO UPDATE SET transport = excluded.transport, command = excluded.command,
                 args_json = excluded.args_json, env_json = excluded.env_json, url = excluded.url,
                 enabled = excluded.enabled, approval_policy = excluded.approval_policy,
                 config_version = excluded.config_version, status = 'unverified',
                 last_error = NULL, tools_json = '[]', last_synced_at = NULL, updated_at = {TIMESTAMP}""",
             (name, config["transport"], config["command"], _json(config["args"]), _json(config["env"]),
-             config["url"], config["enabled"], config["approval_policy"], uuid4().hex),
+             config["url"], config["enabled"], config["approval_policy"], uuid4().hex, owner_id()),
         )
         return _get(db, name)
 
@@ -92,14 +100,15 @@ def save_server(config: dict) -> dict:
 def _set_policy(db, name: str, enabled: bool | None, approval_policy: str | None) -> dict | None:
     row = db.execute(
         f"""UPDATE mcp_servers SET enabled = COALESCE(?, enabled), approval_policy = COALESCE(?, approval_policy),
-            updated_at = {TIMESTAMP} WHERE name = ? RETURNING *""",
-        (enabled, approval_policy, name),
+            updated_at = {TIMESTAMP} WHERE name = ? AND owner_id = ? RETURNING *""",
+        (enabled, approval_policy, name, owner_id()),
     ).fetchone()
     return _server(row)
 
 
 def set_policy(name: str, enabled: bool | None = None, approval_policy: str | None = None) -> dict | None:
     with connect_db() as db:
+        check_owner(db, "mcp_servers", name)
         return _set_policy(db, name, enabled, approval_policy)
 
 
@@ -110,13 +119,18 @@ def save_sync_result(server: dict, *, tools: list[dict] | None = None, error: st
             f"""UPDATE mcp_servers SET status = ?, last_error = ?,
                 tools_json = COALESCE(?, tools_json),
                 last_synced_at = CASE WHEN ? THEN {TIMESTAMP} ELSE last_synced_at END,
-                updated_at = {TIMESTAMP} WHERE name = ? AND config_version = ? RETURNING *""",
+                updated_at = {TIMESTAMP} WHERE name = ? AND owner_id = ? AND config_version = ? RETURNING *""",
             ("ready" if error is None else "error", error, _json(tools) if tools is not None else None,
-             tools is not None, server["name"], server["config_version"]),
+             tools is not None, server["name"], owner_id(), server["config_version"]),
         ).fetchone()
         return _server(row)
 
 
 def delete_server(name: str) -> bool:
     with connect_db() as db:
-        return db.execute("DELETE FROM mcp_servers WHERE name = ?", (name,)).rowcount > 0
+        check_owner(db, "mcp_servers", name)
+        deleted = db.execute("DELETE FROM mcp_servers WHERE name = ? AND owner_id = ?",
+                             (name, owner_id())).rowcount > 0
+        if deleted:
+            record(db, "mcp_delete", "mcp_server", name)
+        return deleted

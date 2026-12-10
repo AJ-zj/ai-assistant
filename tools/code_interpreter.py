@@ -15,6 +15,8 @@ import subprocess
 import sys
 
 from config.setting import MEDIA_DIR, code_sandbox_mode, e2b_api_key
+from auth.security import current_identity
+from db_server.base import TIMESTAMP, connect_db
 
 MAX_CODE_LENGTH = 16000
 MAX_OUTPUT_LENGTH = 16000
@@ -74,6 +76,15 @@ def _publish_images(workspace: Path) -> list[dict]:
         media = Path(MEDIA_DIR)
         media.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(image, media / name)
+        identity = current_identity()
+        if identity:
+            try:
+                with connect_db() as db:
+                    db.execute(f"INSERT INTO media_files(filename,owner_id,created_at) VALUES (?,?,{TIMESTAMP})",
+                               (name, identity.user_id))
+            except Exception:
+                (media / name).unlink(missing_ok=True)
+                raise
         items.append({"type": "image", "url": f"/media/{name}", "caption": image.stem})
         if len(items) == MAX_MEDIA_FILES:
             break

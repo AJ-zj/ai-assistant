@@ -5,6 +5,7 @@ pydantic
 python-dotenv
 python-multipart
 httpx
+PyJWT>=2.8,<3
 
 # Agent and local retrieval
 langchain-core

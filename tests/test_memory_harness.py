@@ -11,14 +11,13 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage, SystemMessage
 
 from agent.graph import build_agent_graph
 from agent.memory_manager import MemoryManager, compute_retention
 from app_server import app
+from tests.auth_fixture import isolated_client
 from db_server import base
-from knowledgebase_server import knowledge_route, vector_store
 
 
 NOW = datetime(2026, 1, 1, tzinfo=timezone.utc)
@@ -44,7 +43,7 @@ class MemoryStoreTest(unittest.TestCase):
             db.execute("PRAGMA user_version = 2")
 
         with patch.object(base, "DB_PATH", self.path), base.connect_db() as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 3)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 4)
             for table, expected in {
                 "knowledge_base": "旧知识库", "chat_sessions": "旧会话",
                 "chat_messages": "旧消息", "mcp_servers": "python",
@@ -123,12 +122,7 @@ class MemoryAPITest(unittest.TestCase):
     def setUp(self):
         self.directory = Path(self.enterContext(TemporaryDirectory(prefix="sterlet-memory-api-")))
         self.workspace = self.directory / "STERLET.md"
-        self.enterContext(patch.object(base, "DB_PATH", self.directory / "info.db"))
-        self.enterContext(patch.object(knowledge_route, "FILE_STORAGE_DIR", self.directory / "files"))
-        self.enterContext(patch.object(vector_store, "KB_DIR", self.directory / "knowledgebases"))
-        self.enterContext(patch("config.setting.WORKSPACE_MEMORY_PATH", str(self.workspace)))
         self.enterContext(patch.dict(os.environ, {
-            "CHECKPOINT_DB_PATH": str(self.directory / "checkpoints.sqlite"),
             "SILICONFLOW_API_KEY": "", "OPENAI_API_KEY": "", "EMBEDDING_API_KEY": "", "MCP_ENABLED": "false",
         }))
         self.model = OfflineChatModel()
@@ -136,7 +130,7 @@ class MemoryAPITest(unittest.TestCase):
             "chat.chat_routes.build_agent_graph",
             side_effect=lambda **options: build_agent_graph(model=self.model, **options),
         ))
-        self.client = self.enterContext(TestClient(app))
+        self.client = self.enterContext(isolated_client(app, self.directory))
 
     def chat(self, query, **options):
         response = self.client.post("/chat/agent_chat", json={"query": query, **options})
