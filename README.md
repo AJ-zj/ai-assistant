@@ -1,159 +1,103 @@
 # 本地私有知识库 AI 助手
 
-基于 **FastAPI + Gradio + LangChain + LangGraph + ChromaDB** 的私有知识库 Agent：上传个人文档即可构建本地向量索引，由 Agent 自主决定是否检索知识库或调用工具，结果通过 SSE 流式返回。
+上传文档后，FastAPI 将文档切片写入本地索引。六个内置工具包括 `knowledge_search`（知识库检索）、`web_search`（联网搜索）、`web_fetch`（网页读取）、`weather_check`（天气）、`get_time`（时间）和 `code_interpreter`（代码解释器）。聊天接口返回回答、引用和工具调用记录，并将会话保存到 SQLite。
 
-> 定位：单 Agent 方向的工程实践。工具调用由 LangGraph 的 Agent Loop 驱动，向量索引落在 ChromaDB 持久化目录。
+## 启动
 
-## 功能
+在项目根目录运行以下命令。当前 Python 3.14 环境已有核心依赖时，可直接启动。
 
-| 模块 | 能力 |
-|---|---|
-| Agent 编排 | LangGraph `StateGraph`：`bind_tools` 结构化工具调用、`tools_condition` 条件路由、`ToolNode` 执行与结果回灌 |
-| 工具集 | 5 个 `StructuredTool`：知识库检索、联网搜索、代码解释器、天气、时间；联网搜索支持「国内 API → 兼容 API → 免 key 结果页」三通道自动降级 |
-| 代码解释器 | 独立 worker 线程中按需启动本地 CodeBox，不占用 FastAPI 的事件循环；异常降级为可读文本，不影响其余 4 个工具 |
-| 知识库管理 | 创建 / 删除，上传 PDF / TXT / CSV / MD；扩展名白名单 + 文件名非法字符校验 |
-| 文档摄入 | `RecursiveCharacterTextSplitter` 按可配置 `chunk_size` / `overlap` 切片，BGE-large-zh-v1.5 向量化写入 Chroma |
-| 检索与溯源 | 按库检索 Top-3，或省略库名遍历全部库各取 Top-2；结果带「知识库名｜来源文件」，System Prompt 要求标注引用、无证据不编造 |
-| 多轮与流式 | Pydantic 校验、`history_len` 滑窗；`astream_events` 输出 token 流与工具调用轨迹，SSE 每行一个 `{"answer": ...}` |
-| 前端 | Gradio 分离「智能聊天」与「知识库管理」两个页面 |
-
-## 架构
-
-```
-Browser / Gradio (:7900)  ── HTTP / SSE ──▶  FastAPI (:6605)
-│
-├── /chat/agent_chat
-│     Pydantic 校验 → history 滑窗 → SystemMessage(工具使用约束) + messages
-│     ▼
-│     LangGraph StateGraph
-│       agent : ChatOpenAI.bind_tools(5 tools).astream → 聚合为 AIMessage
-│       ├─ 有 tool_calls ─▶ tools_condition ─▶ ToolNode 执行 ─▶ 结果回灌 ─┐
-│       └─ 无 tool_calls ─▶ END                                          │
-│                          ◀──────────────────────────────────────────┘
-│     ▼
-│     astream_events: on_chat_model_stream → SSE token
-│                     on_tool_start        → SSE "[调用工具] xxx"
-│
-└── /knowledgebase/*
-      loader (PyMuPDF 等) → RecursiveCharacterTextSplitter
-      → OpenAIEmbeddings → Chroma(PersistentClient，每库独立目录)
-      → SQLite / SQLAlchemy 保存知识库元数据
+```powershell
+python app_server.py
 ```
 
-## 目录结构
+打开 [http://127.0.0.1:6605/](http://127.0.0.1:6605/) 即可进入 Sterlet 工作台。页面资源由 FastAPI 提供。`GET /api` 检查服务是否响应，`GET /api/health` 检查数据库，`GET /api/status` 查看模型、通道配置、工具参数、知识库和 Harness 状态。
 
+如需调用真实对话模型，复制 `.env.example` 为 `.env` 并配置 `SILICONFLOW_API_KEY`。默认模型为 `deepseek-ai/DeepSeek-V3`，可用 `CHAT_MODEL` 和 `SILICONFLOW_BASE_URL` 切换 OpenAI 兼容服务。需要自定义向量模型时，设置 `EMBEDDING_MODEL`。缺少密钥或向量服务不可用时，文档仍可入库并用 BM25 检索。
+
+联网搜索按博查、SerpAPI、Bing 顺序尝试，前两项可分别配置 `BOCHA_API_KEY` 和 `SERPAPI_API_KEY`。天气优先使用 `SENIVERSE_API_KEY`，失败时使用 Open-Meteo。免密钥通道需要访问互联网。
+
+`web_fetch` 可读取指定的公网 HTTP(S) 网页并生成引用。需要渲染 JavaScript 页面时，运行 `python -m playwright install chromium` 安装 Chromium。
+
+## Web 工作台
+
+- **智能对话**默认使用「敏感工具审批」。在消息里可批准、修改参数后执行或拒绝工具调用，每次审批后会继续当前回复。模型参数可设置上下文预算、MCP 开关与长期记忆开关。消息会显示压缩提示、唤醒的记忆、模型和工具调用次数，以及 Token 用量。
+- **知识库中心**的召回调试实验室默认开启 Rerank 精排，可切换开关，对比命中的精排得分。
+- **Harness 与 MCP**可配置和管理 MCP Server，查看工具参数、SDK 就绪状态和最近对话的 Span 耗时树，也可运行离线评测。
+- **记忆中心**可筛选、添加、编辑和删除长期记忆，查看留存率，手动巩固、置顶、归档或唤醒记忆。工作区常驻规则可在同一页面编辑保存。
+
+## 知识库
+
+- 支持 PDF、TXT、Markdown、CSV、Word（.docx）和 Excel（.xlsx、.xls）。`openpyxl` 读取 .xlsx，`xlrd` 读取 .xls，Pandas 可用于代码解释器中的表格分析。入库时按工作表切片，保留表名和从 1 开始的顺序编号。每张表最多读取前 2,000 行和 50 列。
+- 配置视觉通道后，含图片且可提取文字少于 20 字符的 PDF 页面会渲染成 PNG 进行 OCR。识别成功的页面带有 `ocr: true` 元数据。视觉通道不可用时，继续使用 PDF 的原始文字层。
+- 上传默认每片 400 字，重叠 60 字。片长可设为 64–1500，重叠可设为 0–400 且须小于片长。同名文件上传后会替换旧切片。
+- `POST /knowledgebase/search_kb` 或 `POST /knowledgebase/search_all_kbs` 接受 `query`、`top_k` 和 `mode`。`hybrid` 用 RRF 合并 BM25 和向量排名，也可选 `bm25` 或 `vector`。默认附带 `rerank_score`。传 `rerank: false` 可关闭精排，未配置 SiliconFlow 密钥或精排服务失败时使用离线精排。
+- `GET /knowledgebase/list_kbs` 返回文档和切片数量。`GET /knowledgebase/{kb_name}/docs` 列出文档，`GET /knowledgebase/{kb_name}/docs/{filename}/chunks` 支持 `limit` 和 `offset`。
+
+原始文件保存在 `data/`，每个知识库索引保存在 `knowledgebases/<kb_name>/index.sqlite`，元数据和会话保存在 `db_server/data/info.db`。升级时会迁移旧元数据，并为 `data/` 中仍存在的旧原件重建 BM25 索引。重新上传旧文件可以补建向量。仅剩旧 Chroma 索引的文档需要找回原件后重新上传。
+
+向量检索优先使用 `sqlite-vec`。扩展不可用时，NumPy 会继续使用 SQLite 中已保存的向量。`GET /api/status` 可查看向量后端、代码沙箱和 SDK 状态。
+
+## 聊天与会话
+
+`POST /chat/agent_chat` 接收 JSON，或含 `request` 和可重复 `files` 字段的 multipart 表单。`request` 携带 JSON。支持知识库文档格式和 PNG、JPEG、WebP 图片。图片单张最多 10 MiB，后缀须与文件头一致。附件文字和图片描述用于当前请求。省略 `history` 时会从 SQLite 读取会话消息，`history_len` 可以限制读取轮数。传入 `kb_scope` 可以限定工具检索的库。
+
+### 视觉与 OCR
+
+- 填写 `DASHSCOPE_API_KEY` 即可启用 DashScope 原生视觉接口，模型默认 `qwen-vl-max`。可用 `VISION_MODEL` 指定模型。
+- 如需使用 SiliconFlow，配置 `SILICONFLOW_API_KEY` 和 `VISION_MODEL`（例如 `Qwen/Qwen2.5-VL-72B-Instruct`）。同时配置两家时，默认优先 DashScope。设置 `VISION_PROVIDER=siliconflow` 可指定 SiliconFlow。视觉服务会收到图片或需 OCR 的 PDF 页面。
+- 缺少视觉配置或供应商调用失败时，图片对话会收到可读提示并继续。系统弹窗和 `GET /api/status` 会显示当前的视觉可用状态。
+
+默认流协议为 `v2`，每个 SSE 帧包含一个 JSON 事件。客户端可以按 `type` 处理 `session`、`status`、`tool_start`、`tool_end`、`citations`、`media`、`token`、`token_reset`、`done` 和 `error`。收到 `token_reset` 时清空当前回答草稿，继续接收后续正文。`kb_scope` 使用 `[":none"]` 时仅启用通用对话与工具。设置 `stream_protocol` 为 `legacy` 会返回逐行的 `{"answer": "..."}`，设置 `stream` 为 `false` 会返回完整 JSON。
+
+`GET` 和 `POST /chat/sessions` 用于列出或创建会话。对 `/chat/sessions/{session_id}` 使用 `GET`、`PATCH` 或 `DELETE`，可以读取消息、修改标题和检索范围，或删除会话。
+
+### 工具审批与上下文
+
+`approval_mode` 默认为 `auto`。选 `ask_sensitive` 时，代码执行等高风险工具需要确认。选 `ask_all` 时，所有可调用工具都需要确认。MCP 服务器也可单独要求审批或禁止执行。
+
+收到 `approval_required` 后，把事件中的 `session_id` 和 `interrupt_id` 连同 `decision` 发给 `POST /chat/approve`。可用 `approve` 放行、`edit` 修改（提供 `edited_args`），或 `reject` 拒绝（可提供 `reason`）。恢复后可能继续等待下一次审批，也可能输出 `done`。SQLite 检查点让服务重启后仍可继续审批，路径由 `CHECKPOINT_DB_PATH` 控制。同源客户端可在读取会话时传入 `include_pending=true`，恢复未完成的回合和审批卡片。每轮完成时，`done.telemetry` 和保存的助手消息都会记录模型调用、工具执行、审批和压缩统计。
+
+`context_budget_tokens` 默认 12000。输入过长时先截取工具输出，再用确定性摘要保留早期对话中的关键句。模型的近期消息优先保留，压缩时会收到 `context_compacted` 事件。Token 估算使用本地缓存的 `cl100k_base`，分词词表缺失时按字符估算。
+
+### 运行追踪与 Token 用量
+
+`GET /api/traces?limit=20` 返回当前进程最近的对话追踪（最多 50 条）。可在「Harness 与 MCP」刷新列表并展开查看回合、模型、工具和记忆召回的耗时。追踪只记录调用信息与计数，本地无需 Collector。若部署环境已配置 OpenTelemetry TracerProvider，同样的 Span 会交给该 Provider。
+
+每轮完成时，`done.telemetry` 和保存的助手消息带有 `trace_id` 与 `usage`。用量会累加本轮各次对话模型调用的输入、输出和总 Token。供应商有返回用量时标为 `provider`，部分或全部调用需要本地估算时标为 `estimated`。审批恢复有自己的请求追踪，保存的助手消息仍保留整轮用量。
+
+可在环境或 `.env` 设置 `LANGSMITH_TRACING=true`、`LANGSMITH_API_KEY` 和 `LANGSMITH_PROJECT`，在 LangSmith 查看 LangChain 的调用结构和耗时。对话追踪隐藏输入、输出、元数据和异常原文。 [LangSmith 隐私配置](https://docs.langchain.com/langsmith/mask-inputs-outputs)
+
+### 长期记忆与工作区规则
+
+长期记忆保存在 SQLite 中，在同一个工作区的各个对话间共享。助手会从正常完成的回合里识别用户明确表达的偏好、事实、项目信息和约束，比如「记住：项目代号是白鹭」。重复表达会巩固已有记忆。新回合会召回最相关的记忆并注入上下文，成功召回的记忆也会得到巩固。离线时用中英文词法匹配。配置了向量服务时，创建记忆的正文和用于向量召回的问题会发送到该服务，计算向量相似度。
+
+记忆越久未被使用，留存率越低。约束、偏好、项目、事实和经历的初始半衰期分别为 21、14、10、7 和 3 天，重要性会调整实际衰退速度。置顶记忆保持 100% 留存率。每次巩固都会增加回忆次数和半衰期。巡检把留存率低于 15% 的未置顶活跃记忆移到休眠区，可在记忆中心手动唤醒或彻底删除。
+
+聊天请求默认开启长期记忆，可在模型参数中关闭，或传 `enable_memory: false`。SSE 事件 `memories_recalled` 和 `memory_saved` 会报告本轮唤醒、保存或巩固的记忆，历史消息的 `telemetry` 也会保留这些记录。
+
+`STERLET.md` 适合记录常驻工作区规则。文件默认位于 `./db_server/data/STERLET.md`，可通过 `WORKSPACE_MEMORY_PATH` 指定文件或现有目录。记忆中心支持保存最多 16,000 字符的 UTF-8 Markdown，保存后对后续对话生效。
+
+`GET /api/memory/items` 返回记忆和统计，可按 `status`、`category`、`q` 筛选。`POST /api/memory/items` 新建记忆，`PATCH` 或 `DELETE /api/memory/items/{id}` 可编辑、巩固、归档、唤醒或删除。`POST /api/memory/decay` 立即巡检，`GET` 和 `PUT /api/memory/workspace` 读写工作区规则。`GET /api/status` 的 `memory` 字段提供概览。
+
+### MCP 接入
+
+在 `POST /api/mcp/servers` 登记 `stdio`、`streamable_http` 或 `sse` 服务器，通过 `POST /api/mcp/servers/{name}/sync` 同步工具。`GET /api/mcp/servers` 查看配置和工具，环境变量值会脱敏。对 `/api/mcp/servers/{name}` 使用 `PATCH` 调整启用状态与审批策略，或使用 `DELETE` 移除。已启用并同步的工具会加入下一轮对话。单次请求可以设置 `enable_mcp: false`，全局开关为 `MCP_ENABLED`。本机部署使用可信的 MCP 服务器和单个 API worker。
+
+## 代码解释器
+
+解释器在独立临时目录的受限 Python 子进程中运行计算与绘图，最长运行 30 秒。允许的语法和库调用由白名单控制。可用图形库时，图表通过 `/media` 和 SSE `media` 事件提供。此部署默认用于本机单用户环境。子进程与服务使用同一系统账户，部署给不受信任的多用户时应使用独立的操作系统隔离。
+
+本地模式可用 NumPy 和 Pandas 分析内存数据，并用 Matplotlib 生成 PNG 图表。使用 E2B 云沙箱时，先安装 `e2b-code-interpreter`，再配置 `CODE_SANDBOX_MODE=e2b` 和 `E2B_API_KEY`。该模式会将待执行的代码发送到 E2B。
+
+## 离线验证
+
+```powershell
+python -m unittest discover -s tests -v
+python -m eval.run_eval
 ```
-├── agent/
-│   └── graph.py                  # LangGraph StateGraph 编排（model/tool 可注入）
-├── chat/
-│   └── chat_routes.py            # 参数校验、消息构造、SSE 流式输出
-├── knowledgebase_server/
-│   ├── knowledge_route.py        # 知识库 CRUD、文档入库
-│   ├── vector_store.py           # ChromaDB 封装：增删查、跨库检索
-│   └── loader/load.py            # 多格式文档加载
-├── tools/                        # 5 个 StructuredTool + 各自实现
-├── config/
-│   ├── setting.py                # 模型 / 路径 / 超时（密钥走环境变量）
-│   └── prompt.py                 # Agent System Prompt + 早期 ReAct 模板（对照保留）
-├── tests/
-│   ├── test_agent_loop.py        # 离线验证 Agent Loop，不需 API Key
-│   ├── test_vector_store.py      # Chroma 增删查（FakeEmbeddings）
-│   └── test_tool_import.py       # 事件循环内安全导入工具列表的回归测试
-├── db_server/                    # SQLAlchemy 模型与知识库仓库
-├── utils/                        # 文档加载、回调
-├── webui/                        # 前端 API 客户端
-└── test_api.py                   # 接口冒烟脚本
-```
 
-## 快速开始
+测试和评测使用临时目录、离线模型和固定向量，并启动本地 stdio MCP 测试进程。评测报告包含 BM25 与 Hybrid 在精排前后的 Hit@3、MRR@3，以及工具路由、拒答、上下文压缩、审批、循环守卫和记忆衰退结果。也可通过 `POST /api/eval/run` 运行，通过 `GET /api/eval/summary` 读取当前进程最近一次报告。
 
-```bash
-pip install -r requirements.txt
-cp .env.example .env      # 填入 SILICONFLOW_API_KEY
-python app_server.py      # 后端 http://127.0.0.1:6605
-python webui.py           # 前端 http://127.0.0.1:7900
-```
+## 许可证
 
-`knowledgebases/`、`data/`、`temp/` 为运行时生成目录，已在 `.gitignore` 中排除。
-
-## 配置
-
-| 环境变量 | 说明 | 默认值 |
-|---|---|---|
-| `SILICONFLOW_API_KEY` | 对话模型 / Embedding 共用密钥（必填） | — |
-| `SILICONFLOW_BASE_URL` | OpenAI 兼容接口地址 | `https://api.siliconflow.cn/v1` |
-| `CHAT_MODEL` | 对话模型，**需支持 function calling / tool calling** | `deepseek-ai/DeepSeek-V3` |
-| `BOCHA_API_KEY` | 联网搜索首选通道：博查 Web Search API（国内，可选） | — |
-| `SERPAPI_API_KEY` | 联网搜索兼容通道：SerpAPI（海外，可选） | — |
-| `SENIVERSE_API_KEY` | 天气工具（可选） | — |
-
-> 联网工具按「博查 → SerpAPI → Bing 结果页（免 key）」自动降级：两个 Key 都不填也能联网，只是走免 key 通道；配置了国内 Key 则优先使用博查的结构化结果。任一通道失败会落到下一个，不会中断 Agent 链路。Key 在每次调用时读取，补填 `.env` 后无需重启服务。
-
-知识库切片参数（`/knowledgebase/upload_docs` 表单）：`chunk_size` 默认 128（64–1024）、`overlap` 默认 20（0–200）。BGE 系列模型有 512 token 上限，切片不宜过大。
-
-> 模型选择：默认 `deepseek-ai/DeepSeek-V3` 在 SiliconFlow 上实测工具调用稳定。DeepSeek-R1 等推理模型会出现不返回 `tool_calls`、直接编造时间的情况；切换模型前请确认其支持 function calling。Embedding 侧 `OpenAIEmbeddings` 必须关闭 `check_embedding_ctx_length`，否则 SDK 会发送 token-id 数组导致接口 400（代码里已处理）。
-
-## 离线验证（不需要 API Key）
-
-```bash
-python -m venv .venv
-.venv/Scripts/python -m pip install -r requirements.txt
-.venv/Scripts/python -m unittest discover -s tests -v
-```
-
-| 测试 | 验证内容 | 额外依赖 |
-|---|---|---|
-| `tests/test_agent_loop.py` | 脚本化假模型 + 无副作用 echo 工具：模型产出 `tool_calls` 时路由到 `ToolNode` 并执行、`ToolMessage` 回灌后再次进入 agent、无 `tool_calls` 时直接结束、System Prompt 注入首轮消息 | 无 |
-| `tests/test_vector_store.py` | 临时目录 + `FakeEmbeddings` 实测 Chroma 的写入、按库检索、跨库检索、按来源删除 | `langchain-chroma` / `chromadb`（未安装则自动跳过） |
-| `tests/test_tool_import.py` | 在运行中的 asyncio 事件循环里导入 5 个工具并调用 `get_time`，回归验证代码解释器不再拖垮工具列表 | 完整 `requirements.txt`（缺依赖则跳过） |
-
-全部 4 个用例均不联网、不需要真实 API Key，也不在仓库内留下索引文件。
-
-## 端到端验证（需要 Key）
-
-配好 `.env` 并启动服务后，向 `/chat/agent_chat` 提问「现在几点」，SSE 流中应出现：
-
-```
-{"answer": "\n[调用工具] get_time\n"}
-{"answer": "当前时间是 2026-11-05 14:23:05"}
-```
-
-实测记录（2026-11-05，SiliconFlow + DeepSeek-V3）：
-
-| 场景 | 结果 |
-|---|---|
-| 工具调用 | 连续 3 次「现在几点」均触发 `get_time`，SSE 出现 `[调用工具]` 轨迹，回答时间与本机时钟一致 |
-| 知识库链路 | 创建知识库 → 上传 txt → BGE 向量化写入 Chroma → 提问触发 `knowledge_search` → 回答命中文档中的口令并标注「知识库名｜来源文件」→ 删除知识库清理 |
-| Embedding | `/embeddings` 返回 1024 维向量；`embed_query` / `embed_documents` 均可用 |
-| 联网搜索（免 key 通道） | 未配置任何搜索 Key 时，实时信息类提问触发 `web_search`，自动降级到 Bing 结果页解析，返回 5 条标题 / 摘要 / 链接，结果带 `[搜索来源：…]` |
-
-这一步需要真实模型与 API Key（对话侧），本仓库不提供凭据；联网搜索的免 key 通道不依赖任何 Key。
-
-## 当前状态与 Roadmap
-
-- [x] 多格式文档解析、切片、向量化与 ChromaDB 持久化
-- [x] 知识库 CRUD 与 SQLite 元数据管理
-- [x] 带来源标注的检索增强问答、SSE 流式输出、多轮对话
-- [x] LangGraph Agent Loop 接入 5 个工具，工具调用轨迹可见
-- [ ] 混合检索（BM25 + 向量 + RRF）与跨库重排
-- [ ] 离线评测集（Hit@K、来源标注正确率、无依据拒答率、工具选择准确率）
-- [ ] 会话历史服务端持久化（当前由前端传入）
-- [ ] 工具执行沙箱与超时隔离
-
-## 已知限制
-
-1. 检索为向量单路，未做跨库重排；知识库数量增多后上下文会膨胀。
-2. 工具调用依赖模型支持 function calling；推理型模型可能不返回 `tool_calls`（默认 V3 已验证稳定）。
-3. 暂无离线评测集，`tests/` 覆盖 Agent Loop 编排、向量库增删查与工具导入回归，不代表端到端效果指标。
-4. 会话历史由前端传入，服务端不做持久化；多实例部署时会话不共享。
-5. `code_interpreter` 在进程内执行 Python，未做沙箱隔离，仅建议本地单用户使用；现已改为独立 worker 线程按需启动，避免与 FastAPI 事件循环冲突。
-6. 联网搜索优先走国内博查 API；未配置 Key 时降级为解析 Bing 结果页（免 key），页面结构变动或反爬会导致该兜底通道失效。天气工具仍依赖心知天气 Key，未配置时返回调用异常，不影响其余工具。
-7. 前端 Gradio 只在使用 `webui.py` 时需要，后端服务启动不依赖它。
-
-## 安全说明
-
-所有 API Key 均通过 `.env` / 环境变量注入，仓库内不含任何凭据；`.env` 已被忽略，请勿提交。
-
-## License
-
-CC0 1.0 Universal（见 [LICENSE](LICENSE)）
+CC0 1.0 Universal。 [LICENSE](LICENSE)

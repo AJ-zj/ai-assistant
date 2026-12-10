@@ -1,82 +1,99 @@
-import requests
+"""HTTP client used by the Gradio chat interface."""
+
 import json
+from contextlib import ExitStack
+from pathlib import Path
+
+import requests
 
 chat_with_agent_url = "http://127.0.0.1:6605/chat/agent_chat"
 
-import requests
-import json
 
-chat_with_agent_url = "http://127.0.0.1:6605/chat/agent_chat"
-
-
-def chat_with_agent(prompt, history, system_prompt, history_len, temperature, max_tokens, stream, session_id):
-    # 确保query不为空
-    if isinstance(prompt, str):
-        query = prompt.strip()
-    elif isinstance(prompt, dict) and 'text' in prompt:
-        query = prompt['text'].strip()
+def _prompt_parts(prompt):
+    if isinstance(prompt, dict):
+        query = (prompt.get("text") or "").strip()
+        entries = prompt.get("files") or []
+    elif isinstance(prompt, list):
+        query = next(
+            (item["text"].strip() for item in prompt if isinstance(item, dict) and item.get("text")),
+            "",
+        )
+        entries = prompt
     else:
-        query = str(prompt).strip()
-    
-    # 如果query仍然为空，返回错误信息
-    if not query:
-        yield "请输入问题内容"
-        return
+        return str(prompt).strip() if prompt is not None else "", []
+    paths = []
+    for entry in entries:
+        path = entry.get("path") if isinstance(entry, dict) else entry
+        if path:
+            paths.append(Path(path))
+    return query, paths
 
-    # 构造 payload
-    # 注意：后端 chat_routes.py 期望 history 是 List[str]，且内部是 json 字符串
-    formatted_history = []
-    for h in history:
-        if isinstance(h, dict):
-            formatted_history.append(json.dumps(h, ensure_ascii=False))
-        else:
-            formatted_history.append(str(h))
+
+def _error_message(response):
+    try:
+        body = response.json()
+        return body.get("error") or body.get("msg") or body.get("detail") or response.reason
+    except ValueError:
+        return response.reason
+
+
+def chat_with_agent(
+    prompt, history, system_prompt, history_len, temperature, max_tokens, stream, session_id
+):
+    query, attachments = _prompt_parts(prompt)
+    if not query:
+        if not attachments:
+            yield "请输入问题内容或上传文档"
+            return
+        query = "请总结文档的主要内容。"
 
     payload = {
         "query": query,
         "sys_prompt": system_prompt,
-        "history_len": int(history_len),
-        "history": formatted_history,
+        "history_len": max(0, int(history_len)),
+        "history": [item for item in (history or []) if isinstance(item, (dict, str))],
         "temperature": float(temperature),
         "max_tokens": int(max_tokens),
-        "session_id": session_id
+        "session_id": session_id,
+        "stream_protocol": "legacy",
+        "stream": bool(stream),
     }
-
     try:
-        # 使用 data 传参对应后端的 Form 接收方式
-        response = requests.post(
-            chat_with_agent_url,
-            data={
-                "request": json.dumps(payload, ensure_ascii=False)
-            },
-            stream=stream,
-            timeout=(5, 60)  # (连接超时, 读取超时)
-        )
-
-        if response.status_code == 200:
+        with ExitStack() as stack:
+            files = [
+                ("files", (path.name, stack.enter_context(path.open("rb"))))
+                for path in attachments
+            ]
+            response = stack.enter_context(
+                requests.post(
+                    chat_with_agent_url,
+                    json=payload if not files else None,
+                    data={"request": json.dumps(payload, ensure_ascii=False)} if files else None,
+                    files=files or None,
+                    stream=stream,
+                    timeout=(5, 60),
+                )
+            )
+            if not response.ok:
+                yield f"请求失败（{response.status_code}）：{_error_message(response)}"
+                return
+            if not stream:
+                yield response.json()["answer"]
+                return
             full_answer = ""
-            # 改用 iter_lines 处理流式输出，有效防止 JSON 粘连报错
-            for line in response.iter_lines(decode_unicode=True):
-                if line:
-                    try:
-                        # 移除可能的 "data: " 前缀（如果后端遵循标准 SSE 格式）
-                        clean_line = line.replace("data: ", "").strip()
-                        data_json = json.loads(clean_line)
-
-                        answer = data_json.get("answer", "")
-                        full_answer += answer
-                        yield full_answer
-                    except json.JSONDecodeError:
-                        # 记录解析失败的行，但不中断流程
-                        continue
-        else:
-            try:
-                error_detail = response.json().get("msg", response.text)
-                yield f"请求失败 (状态码 {response.status_code}): {error_detail}"
-            except:
-                yield f"请求失败，状态码：{response.status_code}"
-
+            for line in response.iter_lines():
+                if not line:
+                    continue
+                try:
+                    delta = json.loads(line).get("answer", "")
+                except ValueError:
+                    continue
+                if delta:
+                    full_answer += delta
+                    yield full_answer
     except requests.exceptions.Timeout:
-        yield "错误：请求服务器超时，请稍后再试。"
-    except Exception as e:
-        yield f"发生意外错误：{str(e)}"
+        yield "请求服务器超时，请稍后重试。"
+    except requests.exceptions.RequestException:
+        yield "无法连接聊天服务，请检查服务是否已启动。"
+    except OSError:
+        yield "读取附件失败，请重新上传。"

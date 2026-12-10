@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="description" content="Sterlet AI 私有知识与工具编排工作台">
+  <title>Sterlet AI · 私有知识工作台</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%235b4bd6'/%3E%3Cpath d='M7 19c8 1 11-7 18-9-2 4-1 7 0 10-8-3-11 5-18-1Zm4-4c5 0 7-5 11-7' fill='none' stroke='white' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/static/styles.css">
+  <link rel="stylesheet" href="/static/chat.css">
+  <link rel="stylesheet" href="/static/knowledge.css">
+  <link rel="stylesheet" href="/static/harness.css">
+  <link rel="stylesheet" href="/static/memory.css">
+  <script type="module" src="/static/app.js"></script>
+</head>
+<body>
+  <svg class="svg-sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="i-logo" viewBox="0 0 32 32">
+      <path d="M5 19.2c8 .9 11.2-7.4 21.1-9.9-2.1 4.5-2 7.3 0 11.1-9.9-3.9-13 4.8-21.1-1.2Z" stroke-width="1.7"/>
+      <path d="M9.9 15.1c5.5-.7 8.7-5.4 13.1-7.4M8.5 23.4c5.8 2.1 10.2-3 15.6-.8" stroke-width="1.45"/>
+      <circle cx="20.5" cy="14" r="1" fill="currentColor" stroke="none"/>
+    </symbol>
+    <symbol id="i-chat" viewBox="0 0 24 24"><path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H5l1.2-3A7.5 7.5 0 1 1 20 11.5Z"/><path d="M9 11.5h7m-7 3h4"/></symbol>
+    <symbol id="i-books" viewBox="0 0 24 24"><path d="M4 5h4v14H4zm4 0h4v14H8zm5.4 1.1 3.7-1.2L21 18l-3.7 1.2z"/></symbol>
+    <symbol id="i-book" viewBox="0 0 24 24"><path d="M12 6a8 8 0 0 0-8-2v14a8 8 0 0 1 8 2 8 8 0 0 1 8-2V4a8 8 0 0 0-8 2Zm0 0v14"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="5.8"/><path d="m15 15 4 4"/></symbol>
+    <symbol id="i-panel" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M9 5v14"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+    <symbol id="i-chevron-left" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.1 15.5A8.5 8.5 0 0 1 8.5 3.9a8.5 8.5 0 1 0 11.6 11.6Z"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.5"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2" class="icon-cutout"/><circle cx="15" cy="12" r="2" class="icon-cutout"/><circle cx="10" cy="18" r="2" class="icon-cutout"/></symbol>
+    <symbol id="i-paperclip" viewBox="0 0 24 24"><path d="m9 13.8 5.8-5.9a2.2 2.2 0 0 1 3.1 3.1l-7.6 7.5a4 4 0 0 1-5.7-5.7l8-8"/></symbol>
+    <symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="M12 19V5m-6 6 6-6 6 6"/></symbol>
+    <symbol id="i-arrow-up-right" viewBox="0 0 24 24"><path d="M7 17 17 7M7 7h10v10"/></symbol>
+    <symbol id="i-arrow-left" viewBox="0 0 24 24"><path d="M19 12H5m6 6-6-6 6-6"/></symbol>
+    <symbol id="i-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
+    <symbol id="i-sparkles" viewBox="0 0 24 24"><path d="m11 4 1.7 5.3L18 11l-5.3 1.7L11 18l-1.7-5.3L4 11l5.3-1.7L11 4Zm8 10 .8 2.2 2.2.8-2.2.8L19 20l-.8-2.2L16 17l2.2-.8L19 14Z"/></symbol>
+    <symbol id="i-code" viewBox="0 0 24 24"><path d="m8 6-5 6 5 6m8-12 5 6-5 6m-3-15-2 18"/></symbol>
+    <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M7.2 17a3.8 3.8 0 1 1 .8-7.5 5 5 0 0 1 9.6.9 3.3 3.3 0 1 1 .2 6.6H7.2Z"/><path d="M14 5V3m4 3 1.5-1.5M20 9h2"/></symbol>
+    <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><ellipse cx="12" cy="12" rx="3.5" ry="8"/><path d="M4 12h16"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M6 3.5h8l4 4v13H6zM14 4v4h4m-9 5h6m-6 3h6"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 24 24"><path d="m6 15 8.7-8.7 3 3L9 18l-4 1 1-4Zm7.5-7.5 3 3"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="11" height="12" rx="2"/><path d="M15 8V6a2 2 0 0 0-2-2H7a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h1"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="1.5" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 4 8 4.5-8 4.5-8-4.5L12 4Zm-8 8.5 8 4.5 8-4.5m-16 4 8 4.5 8-4.5"/></symbol>
+    <symbol id="i-more" viewBox="0 0 24 24"><path d="M5 12h.1m6.9 0h.1m6.9 0h.1" stroke-width="3"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M5 16v4h14v-4"/></symbol>
+    <symbol id="i-image" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><circle cx="9" cy="9" r="1.5"/><path d="m4 17 4-4 3 3 4-5 5 6"/></symbol>
+    <symbol id="i-warning" viewBox="0 0 24 24"><path d="m12 4 9 16H3L12 4Zm0 6v4m0 3h.01"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 20 6v5c0 5-3.5 8-8 10-4.5-2-8-5-8-10V6l8-3Zm-3 9 2 2 4-4"/></symbol>
+    <symbol id="i-activity" viewBox="0 0 24 24"><path d="M3 12h4l3-7 4 14 3-7h4"/></symbol>
+    <symbol id="i-database" viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v12c0 4 14 4 14 0V6m-14 6c0 4 14 4 14 0"/></symbol>
+    <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 16V4m-5 5 5-5 5 5M5 16v4h14v-4"/></symbol>
+    <symbol id="i-flask" viewBox="0 0 24 24"><path d="M9 4h6m-5 0v6l-5 8a1.3 1.3 0 0 0 1.1 2h11.8a1.3 1.3 0 0 0 1.1-2l-5-8V4m-6 11h8"/></symbol>
+    <symbol id="i-external" viewBox="0 0 24 24"><path d="M14 4h6v6m0-6-9 9m7 0v6H5V6h6"/></symbol>
+    <symbol id="i-link" viewBox="0 0 24 24"><path d="m9 15 6-6m-3-3 1-1a4.3 4.3 0 0 1 6 6l-2 2m-5 5-1 1a4.3 4.3 0 0 1-6-6l2-2"/></symbol>
+  </svg>
+
+  <div id="workspace" class="workspace" data-view="chat">
+    <aside id="sidebar" class="sidebar" aria-label="工作台侧边栏">
+      <div class="brand">
+        <div class="brand-mark"><svg aria-hidden="true"><use href="#i-logo"/></svg></div>
+        <div class="brand-copy"><strong>Sterlet AI</strong><span>私有知识与工具编排</span></div>
+        <button id="drawer-close" class="icon-button drawer-close" type="button" aria-label="关闭侧边栏"><svg aria-hidden="true"><use href="#i-close"/></svg></button>
+      </div>
+      <nav class="workspace-nav" aria-label="工作区">
+        <button id="nav-chat" class="nav-button" type="button" aria-current="page"><svg aria-hidden="true"><use href="#i-chat"/></svg>智能对话</button>
+        <button id="nav-knowledge" class="nav-button" type="button"><svg aria-hidden="true"><use href="#i-books"/></svg>知识库中心</button>
+        <button id="nav-harness" class="nav-button" type="button"><svg aria-hidden="true"><use href="#i-shield"/></svg>Harness 与 MCP</button>
+        <button id="nav-memory" class="nav-button" type="button"><span class="nav-memory-icon" aria-hidden="true">🧠</span>记忆中心</button>
+      </nav>
+      <button id="new-chat" class="btn btn-primary new-chat" type="button"><svg aria-hidden="true"><use href="#i-plus"/></svg>新建对话</button>
+      <section class="history" aria-labelledby="history-title">
+        <h2 id="history-title">会话记录</h2>
+        <label class="history-search">
+          <svg aria-hidden="true"><use href="#i-search"/></svg>
+          <span class="sr-only">搜索会话</span>
+          <input id="session-filter" type="search" placeholder="搜索会话" autocomplete="off">
+        </label>
+        <div id="session-list" class="session-list"></div>
+      </section>
+      <div class="sidebar-bottom">
+        <button id="system-panel" class="system-panel" type="button" aria-haspopup="dialog">
+          <span class="system-top"><span class="system-icon"><svg aria-hidden="true"><use href="#i-activity"/></svg></span><span>系统运行</span><svg class="system-arrow" aria-hidden="true"><use href="#i-chevron-right"/></svg></span>
+          <span class="system-model-row"><span id="system-model">正在读取模型</span><span id="system-key" class="badge">检测中</span></span>
+          <span class="system-kb-row"><svg aria-hidden="true"><use href="#i-database"/></svg><span id="system-kb">正在读取知识库</span></span>
+          <span class="system-kb-row"><svg aria-hidden="true"><use href="#i-shield"/></svg><span id="system-harness">正在读取 Harness</span></span>
+        </button>
+      </div>
+    </aside>
+    <div id="sidebar-backdrop" class="sidebar-backdrop" hidden></div>
+
+    <main id="main-workspace" class="main-workspace">
+      <header class="topbar">
+        <div class="topbar-start">
+          <button id="sidebar-toggle" class="icon-button" type="button" aria-label="切换侧边栏" aria-controls="sidebar" aria-expanded="true" title="切换侧边栏"><svg aria-hidden="true"><use href="#i-panel"/></svg></button>
+          <span class="topbar-rule"></span>
+          <span id="view-label" class="view-label">智能对话</span>
+          <span id="chat-breadcrumb" class="chat-breadcrumb">
+            <svg aria-hidden="true"><use href="#i-chevron-right"/></svg>
+            <button id="chat-title" class="title-button" type="button" title="重命名会话"><span id="chat-title-text">新对话</span><svg aria-hidden="true"><use href="#i-edit"/></svg></button>
+          </span>
+        </div>
+        <div class="topbar-end">
+          <div id="chat-controls" class="chat-controls">
+            <label class="scope-field">
+              <span class="sr-only">知识库作用域</span>
+              <svg aria-hidden="true"><use href="#i-layers"/></svg>
+              <select id="kb-scope"><option value="all">全部知识库</option><option value="none">仅通用对话与工具</option></select>
+              <svg aria-hidden="true"><use href="#i-chevron-down"/></svg>
+            </label>
+            <label class="scope-field approval-field">
+              <span class="sr-only">审批策略</span>
+              <svg aria-hidden="true"><use href="#i-shield"/></svg>
+              <select id="approval-mode">
+                <option value="ask_sensitive" selected>敏感工具审批</option>
+                <option value="auto">全自动执行</option>
+                <option value="ask_all">全工具审批</option>
+              </select>
+              <svg aria-hidden="true"><use href="#i-chevron-down"/></svg>
+            </label>
+            <button id="model-settings" class="icon-button toolbar-button" type="button" aria-label="模型参数" title="模型参数" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#i-settings"/></svg></button>
+          </div>
+          <button id="theme-toggle" class="icon-button toolbar-button" type="button" aria-label="切换深色主题" title="切换深色主题" aria-pressed="false"><svg aria-hidden="true"><use href="#i-moon"/></svg></button>
+        </div>
+      </header>
+
+      <section id="chat-view" class="chat-view" aria-label="智能对话工作台">
+        <div id="chat-feed" class="chat-feed">
+          <div id="chat-welcome" class="chat-welcome">
+            <div class="welcome-visual" aria-hidden="true"><div class="welcome-orbit"></div><div class="welcome-mark"><svg><use href="#i-logo"/></svg></div></div>
+            <h1>今天想探索什么？</h1>
+            <p>连接私有知识与实时工具，从一个问题开始。</p>
+            <ul class="capability-list" aria-label="工作台能力">
+              <li><svg aria-hidden="true"><use href="#i-layers"/></svg>Hybrid RAG</li>
+              <li><svg aria-hidden="true"><use href="#i-globe"/></svg>联网搜索</li>
+              <li><svg aria-hidden="true"><use href="#i-code"/></svg>Python 沙箱</li>
+              <li><svg aria-hidden="true"><use href="#i-activity"/></svg>实时工具</li>
+            </ul>
+            <div class="prompt-grid" aria-label="快捷提问">
+              <button class="prompt-card prompt-purple" type="button" data-scope="all" data-prompt="检索私有知识库，梳理相关主题与主要结论，并生成带引用的纪要。">
+                <span class="prompt-icon"><svg aria-hidden="true"><use href="#i-book"/></svg></span>
+                <span class="prompt-copy"><strong>私有知识检索</strong><span>汇总资料，生成带引用的纪要</span></span>
+                <svg class="prompt-arrow" aria-hidden="true"><use href="#i-arrow-up-right"/></svg>
+              </button>
+              <button class="prompt-card prompt-blue" type="button" data-scope="none" data-prompt="联网搜索今天的科技热点，将事件、主要发现和来源整理成表格。">
+                <span class="prompt-icon"><svg aria-hidden="true"><use href="#i-globe"/></svg></span>
+                <span class="prompt-copy"><strong>今日科技热点</strong><span>联网搜索，整理新闻与来源</span></span>
+                <svg class="prompt-arrow" aria-hidden="true"><use href="#i-arrow-up-right"/></svg>
+              </button>
+              <button class="prompt-card prompt-green" type="button" data-scope="none" data-prompt="用 Python 对比 A、B、C 三组示例数据（24、36、29），生成 PNG 柱状图并说明主要差异。">
+                <span class="prompt-icon"><svg aria-hidden="true"><use href="#i-code"/></svg></span>
+                <span class="prompt-copy"><strong>Python 数据分析</strong><span>运行代码，输出可视化对比图</span></span>
+                <svg class="prompt-arrow" aria-hidden="true"><use href="#i-arrow-up-right"/></svg>
+              </button>
+              <button class="prompt-card prompt-amber" type="button" data-scope="none" data-prompt="查询北京今日天气和当前本地时间，告诉我今天出门是否需要带伞。">
+                <span class="prompt-icon"><svg aria-hidden="true"><use href="#i-cloud"/></svg></span>
+                <span class="prompt-copy"><strong>天气与时间</strong><span>查询北京实时天气与时间</span></span>
+                <svg class="prompt-arrow" aria-hidden="true"><use href="#i-arrow-up-right"/></svg>
+              </button>
+            </div>
+          </div>
+          <div id="chat-messages" class="chat-messages" hidden></div>
+        </div>
+        <div class="composer-dock">
+          <form id="composer" class="composer">
+            <div id="composer-attachments" class="composer-attachments" hidden></div>
+            <label class="sr-only" for="composer-input">输入问题</label>
+            <textarea id="composer-input" rows="1" maxlength="2000" placeholder="输入问题，或添加文件开始分析…"></textarea>
+            <div class="composer-tools">
+              <label class="attachment-control">
+                <input id="composer-files" class="sr-only" type="file" multiple accept=".pdf,.txt,.md,.csv,.docx,.xlsx,.xls,.png,.jpg,.jpeg,.webp">
+                <span class="icon-button" aria-hidden="true"><svg><use href="#i-paperclip"/></svg></span>
+                <span class="attachment-label">添加附件</span>
+              </label>
+              <div class="composer-send">
+                <span class="composer-shortcuts"><kbd>↵</kbd> 发送 <span>·</span> <kbd>Shift</kbd> + <kbd>↵</kbd> 换行</span>
+                <button id="composer-submit" class="icon-button send-button" type="submit" aria-label="发送问题" title="发送问题"><svg aria-hidden="true"><use href="#i-arrow-up"/></svg></button>
+              </div>
+            </div>
+          </form>
+          <p class="composer-caption"><svg aria-hidden="true"><use href="#i-sparkles"/></svg>由 Sterlet AI 生成，请核对关键结论与来源。</p>
+        </div>
+        <p id="chat-status" class="sr-only" role="status"></p>
+      </section>
+      <section id="knowledge-view" class="knowledge-view" aria-label="知识库中心" hidden></section>
+      <section id="harness-view" class="harness-view" aria-label="Harness 与 MCP" hidden></section>
+      <section id="memory-view" class="memory-view" aria-labelledby="memory-title" hidden>
+        <div class="memory-page">
+          <header class="memory-page-header">
+            <h1 id="memory-title">记忆中心</h1>
+            <div class="memory-actions">
+              <button id="memory-decay" class="btn" type="button">🧹 衰退巡检</button>
+              <button id="memory-add" class="btn btn-primary" type="button">＋ 新增记忆</button>
+            </div>
+          </header>
+          <dl class="memory-stats" aria-label="记忆统计">
+            <div class="memory-stat"><dt>活跃记忆</dt><dd id="memory-active-count">—</dd></div>
+            <div class="memory-stat"><dt>平均留存率</dt><dd id="memory-average-retention">—</dd></div>
+            <div class="memory-stat"><dt>核心固化</dt><dd id="memory-pinned-count">—</dd></div>
+            <div class="memory-stat"><dt>休眠记忆</dt><dd id="memory-archived-count">—</dd></div>
+          </dl>
+          <div class="memory-layout">
+            <section class="memory-panel" aria-labelledby="memory-items-title">
+              <h2 id="memory-items-title">长期记忆与遗忘曲线</h2>
+              <div class="memory-filters">
+                <label class="field">状态
+                  <select id="memory-status-filter">
+                    <option value="active">活跃记忆</option>
+                    <option value="archived">遗忘休眠区</option>
+                  </select>
+                </label>
+                <label class="field">类别
+                  <select id="memory-category-filter"><option value="">全部类别</option></select>
+                </label>
+                <label class="field memory-search">关键词
+                  <input id="memory-search" type="search" placeholder="搜索记忆内容" autocomplete="off">
+                </label>
+              </div>
+              <p id="memory-list-status" class="memory-list-status" role="status">正在读取记忆…</p>
+              <div id="memory-list" class="memory-list"></div>
+            </section>
+            <section class="memory-panel memory-workspace" aria-labelledby="memory-workspace-title">
+              <div>
+                <h2 id="memory-workspace-title">工作区常驻规则</h2>
+                <p id="memory-workspace-hint" class="memory-description">保存后的 Markdown 规则会进入后续对话的上下文。</p>
+              </div>
+              <form id="memory-workspace-form" class="memory-workspace-form">
+                <label class="field" for="memory-workspace-content">STERLET.md</label>
+                <textarea id="memory-workspace-content" class="field" rows="12" spellcheck="false" aria-describedby="memory-workspace-hint memory-workspace-count" placeholder="# 工作区规则" disabled></textarea>
+                <div class="memory-workspace-footer">
+                  <span id="memory-workspace-count" class="memory-description">0 / 16,000 字符</span>
+                  <button id="memory-workspace-save" class="btn btn-primary" type="submit" disabled>保存规则</button>
+                </div>
+                <p id="memory-workspace-status" class="memory-message" role="status">正在读取规则…</p>
+              </form>
+            </section>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+  <div id="toast-region" class="toast-region" role="status" aria-live="polite" aria-atomic="false"></div>
+</body>
+</html>

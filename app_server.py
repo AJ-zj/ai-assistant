@@ -1,79 +1,65 @@
-from fastapi import FastAPI, Request
+import logging
+import sqlite3
+from contextlib import asynccontextmanager
+from importlib.util import find_spec
+from pathlib import Path
+
+from fastapi import FastAPI, Query, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+
+from agent.harness import harness_status
+from agent.memory_manager import MemoryManager
+from agent.memory_routes import memory_router, workspace_memory_configured
+from agent.telemetry import TRACE_RECORDER
+from agent.vision import vision_status
 from chat.chat_routes import chat_router
-from knowledgebase_server.knowledge_route import kb_router
-import traceback
+from config.setting import MEDIA_DIR, configure_langsmith, get_runtime_status, langsmith_configured, mcp_enabled
+from db_server.base import connect_db
+from db_server.knowledge_base_repository import list_kb_from_db
+from eval.routes import eval_router
+from knowledgebase_server.knowledge_route import kb_router, migrate_legacy_kbs
+from knowledgebase_server.reranker import get_rerank_status
+from knowledgebase_server.vector_store import get_vector_backend_status
+from tools.code_interpreter import get_sandbox_status
+from tools.mcp_manager import get_mcp_status
+from tools.mcp_routes import mcp_router
+from tools.tools_select import tools
+from utils.http_origin import require_same_origin
 
-# 配置
-from config.setting import MEDIA_DIR
 
-# 创建 FastAPI 实例
-app = FastAPI(title="AI知识库服务", version="1.0")
+logger = logging.getLogger(__name__)
+WEBUI_DIR = Path(__file__).resolve().parent / "webui" / "static"
 
 
-# ======================
-# 全局异常处理（Pydantic 校验错误）
-# ======================
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    configure_langsmith()
+    await run_in_threadpool(migrate_legacy_kbs)
+    yield
+
+
+app = FastAPI(title="AI知识库服务", version="2.0", lifespan=lifespan)
+
+
 @app.exception_handler(RequestValidationError)
 async def validation_exception_handler(request: Request, exc: RequestValidationError):
-    # 提取可序列化的错误信息
-    errors = []
-    for error in exc.errors():
-        error_info = {
-            "loc": " -> ".join(str(loc) for loc in error.get("loc", [])),
-            "msg": error.get("msg", ""),
-            "type": error.get("type", "")
-        }
-        errors.append(error_info)
-
-    # 安全地处理 body（可能是 bytes 或 dict）
-    body_content = None
-    if hasattr(exc, 'body'):
-        if isinstance(exc.body, bytes):
-            try:
-                body_content = exc.body.decode('utf-8')
-            except:
-                body_content = str(exc.body)
-        else:
-            body_content = str(exc.body)
-
-    return JSONResponse(
-        status_code=422,
-        content={
-            "code": 422,
-            "msg": "参数校验失败",
-            "errors": errors,  # 只返回可序列化的错误信息
-            "body": body_content  # 安全的 body 内容
-        },
-    )
+    errors = [
+        {"loc": " -> ".join(map(str, error["loc"])), "msg": error["msg"], "type": error["type"]}
+        for error in exc.errors()
+    ]
+    return JSONResponse(status_code=422, content={"code": 422, "msg": "参数校验失败", "errors": errors})
 
 
-# ======================
-# 通用异常处理
-# ======================
 @app.exception_handler(Exception)
 async def general_exception_handler(request: Request, exc: Exception):
-    # 打印完整错误到控制台
-    print(f"❌ Unhandled exception: {type(exc).__name__}: {exc}")
-    traceback.print_exc()
-
-    return JSONResponse(
-        status_code=500,
-        content={
-            "code": 500,
-            "msg": "服务器内部错误",
-            "error": str(exc),
-            "error_type": type(exc).__name__
-        },
-    )
+    logger.error("Unhandled API error (%s)", type(exc).__name__)
+    return JSONResponse(status_code=500, content={"code": 500, "msg": "服务器内部错误"})
 
 
-# ======================
-# 跨域中间件
-# ======================
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -81,36 +67,121 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
-# ======================
-# 挂载路由
-# ======================
 app.include_router(chat_router)
 app.include_router(kb_router)
-
-# ======================
-# 静态文件服务（上传的图片、文件）
-# ======================
-app.mount("/media", StaticFiles(directory=MEDIA_DIR), name="media")
+app.include_router(mcp_router)
+app.include_router(eval_router)
+app.include_router(memory_router)
 
 
-# ======================
-# 健康检查接口
-# ======================
-@app.get("/")
+class ChartFiles(StaticFiles):
+    async def check_config(self):
+        if Path(self.directory).exists():
+            await super().check_config()
+
+    async def get_response(self, path, scope):
+        response = await super().get_response(path, scope)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Content-Security-Policy"] = "sandbox; default-src 'none'; style-src 'unsafe-inline'"
+        return response
+
+
+app.mount("/media", ChartFiles(directory=MEDIA_DIR, check_dir=False), name="media")
+app.mount("/static", StaticFiles(directory=WEBUI_DIR, check_dir=False), name="static")
+
+
+@app.get("/", response_class=FileResponse, include_in_schema=False)
 async def root():
+    return FileResponse(
+        WEBUI_DIR / "index.html",
+        media_type="text/html",
+        headers={
+            "Content-Security-Policy": (
+                "default-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; "
+                "object-src 'none'; img-src 'self' data:"
+            ),
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+@app.get("/api")
+async def api_root():
     return {"message": "AI知识库服务运行成功 ✅"}
 
 
-# ======================
-# 启动入口
-# ======================
+@app.get("/api/health")
+def health():
+    try:
+        with connect_db() as db:
+            db.execute("SELECT 1").fetchone()
+    except (OSError, sqlite3.Error):
+        return JSONResponse(status_code=503, content={"status": "unavailable", "database": "error"})
+    return {"status": "ok", "database": "ok"}
+
+
+@app.get("/api/status")
+def runtime_status():
+    status = get_runtime_status()
+    with connect_db() as db:
+        knowledge_bases = list_kb_from_db(db)
+    status["knowledge_base"] = {
+        "kb_count": len(knowledge_bases),
+        "doc_count": sum(kb["doc_count"] for kb in knowledge_bases),
+        "chunk_count": sum(kb["chunk_count"] for kb in knowledge_bases),
+    }
+    status["rerank"] = get_rerank_status()
+    enabled = mcp_enabled()
+    status["mcp"] = {**get_mcp_status(), "enabled": enabled}
+    if not enabled:
+        status["mcp"]["enabled_tools"] = 0
+    status["vector_store"] = get_vector_backend_status()
+    status["sandbox"] = get_sandbox_status()
+    status["observability"] = {
+        "otel_available": find_spec("opentelemetry.trace") is not None,
+        "langsmith_configured": langsmith_configured(),
+        "trace_count": len(TRACE_RECORDER),
+    }
+    status["vision"] = vision_status()
+    status["sdks"] = {
+        "excel": {
+            "xlsx": find_spec("openpyxl") is not None,
+            "xls": find_spec("xlrd") is not None,
+            "pandas": find_spec("pandas") is not None,
+        },
+        "playwright": {"available": find_spec("playwright") is not None},
+        "sqlite_vec": {"available": status["vector_store"]["backend"] == "sqlite-vec"},
+        "matplotlib": {"available": status["sandbox"]["matplotlib_available"]},
+        "mcp": {"available": find_spec("mcp") is not None, "enabled": enabled},
+        "opentelemetry": {"available": status["observability"]["otel_available"]},
+        "langsmith": {
+            "available": find_spec("langsmith") is not None,
+            "configured": status["observability"]["langsmith_configured"],
+        },
+        "dashscope": {
+            "available": find_spec("dashscope") is not None,
+            "configured": status["vision"]["dashscope_configured"],
+        },
+    }
+    status["harness"] = harness_status()
+    status["memory"] = {
+        **MemoryManager().get_stats(),
+        "workspace_memory_configured": workspace_memory_configured(),
+    }
+    status["tools"] = [
+        {"name": tool.name, "description": tool.description, "input_schema": tool.tool_call_schema.model_json_schema()}
+        for tool in tools
+    ]
+    return status
+
+
+@app.get("/api/traces")
+def recent_traces(request: Request, limit: int = Query(20, ge=1, le=50)):
+    require_same_origin(request)
+    return {"traces": TRACE_RECORDER.recent(limit)}
+
+
 if __name__ == "__main__":
     import uvicorn
 
-    uvicorn.run(
-        "app_server:app",
-        host="127.0.0.1",
-        port=6605,
-        log_level="info"
-    )
+    uvicorn.run("app_server:app", host="127.0.0.1", port=6605, log_level="info")

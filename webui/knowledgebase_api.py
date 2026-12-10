@@ -44,7 +44,7 @@ def upload_docs(kb_name_upload, file_upload, chunk_size, chunk_overlap):
         data = {
             "kb_name": kb_name_upload,
             "chunk_size": chunk_size,
-            "chunk_overlap": chunk_overlap
+            "overlap": chunk_overlap
         }
 
         response = requests.post(url, data=data, files=files, timeout=300)

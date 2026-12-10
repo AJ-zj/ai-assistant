@@ -1,31 +1,35 @@
-# Web / API
+# API and configuration
 fastapi
 uvicorn
-gradio
 pydantic
 python-dotenv
-requests
-typing-extensions
+python-multipart
+httpx
 
-# Agent 编排
-langchain
+# Agent and local retrieval
 langchain-core
 langchain-openai
-langgraph
-
-# 检索与向量库
-langchain-community
-langchain-text-splitters
-langchain-chroma
-chromadb
-
-# 元数据与文档解析
-sqlalchemy
+langgraph>=1.2
+langgraph-checkpoint-sqlite>=3.1.3
+opentelemetry-api
+langsmith>=0.16.2
+dashscope
+mcp>=2.0,<3
+tiktoken>=0.14
 pymupdf
-
-# 工具（本地代码解释器走 jupyter kernel）
-codeboxapi
-ipython
-ipykernel
-jupyter-client
+python-docx
+numpy
+pillow
+openpyxl>=3.1
+xlrd>=2.0
+pandas
+sqlite-vec>=0.1.9
+playwright>=1.62
 matplotlib
+
+# Existing Gradio client
+gradio
+requests
+
+# Optional cloud code sandbox
+# e2b-code-interpreter

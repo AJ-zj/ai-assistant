@@ -1,77 +1,314 @@
-"""LangGraph Agent 编排：工具调用循环（Agent Loop）。
+"""LangGraph tool-calling loop and the public events it produces."""
 
-LLM 通过 ``bind_tools`` 获得结构化 tool_calls；``tools_condition`` 判断本轮
-是继续调用工具还是结束；``ToolNode`` 执行工具后把 ToolMessage 回灌 state，
-再次回到 agent 节点，直到模型给出不带 tool_calls 的最终回答。
+import json
+import re
+from time import perf_counter
+from typing import NotRequired, TypedDict
+from urllib.parse import urlsplit
 
-``model`` 与 ``tool_list`` 均支持注入，使离线单测无需真实 LLM / API Key。
-"""
-
-from typing import Annotated, List, Optional
-
-from langchain_core.messages import AIMessage, SystemMessage
+from langchain_core.messages import AIMessage, ToolMessage
+from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import BaseTool
-from langgraph.graph import START, StateGraph
-from langgraph.graph.message import add_messages
-from langgraph.prebuilt import ToolNode, tools_condition
-from typing_extensions import TypedDict
+from langgraph.config import get_stream_writer
+from langgraph.graph import END, START, StateGraph
+from langgraph.prebuilt import ToolNode
+
+from agent.context_manager import DEFAULT_CONTEXT_BUDGET, assemble_and_compact_messages
+from agent.harness import (
+    MAX_CONSECUTIVE_CALLS, ApprovalMode, add_model_usage, call_signature, needs_approval,
+    new_telemetry, resolve_approval, tool_policy,
+)
+from agent.telemetry import current_trace_id, span
+from config import setting
+
+
+NO_KB_SCOPE = ":none"
 
 
 class AgentState(TypedDict):
-    messages: Annotated[list, add_messages]
+    messages: list
+    kb_scope: NotRequired[list[str]]
+    approval_mode: NotRequired[ApprovalMode]
+    context_budget_tokens: NotRequired[int]
+    long_term_memories: NotRequired[list[dict]]
+    include_workspace_memory: NotRequired[bool]
+    telemetry: NotRequired[dict]
+    turn: NotRequired[dict]
+    steps: NotRequired[list[dict]]
+    citations: NotRequired[list[dict]]
+    media: NotRequired[list[dict]]
+    batch_messages: NotRequired[list[ToolMessage]]
+    planned_tools: NotRequired[dict]
+    repeat_signature: NotRequired[str]
+    repeat_count: NotRequired[int]
+
+
+def _kb_scope(state: AgentState, config: RunnableConfig) -> list[str]:
+    return config.get("configurable", {}).get("kb_scope", state.get("kb_scope", [])) or ["all"]
+
+
+def _text(content) -> str:
+    if isinstance(content, str):
+        return content
+    return "".join(
+        item if isinstance(item, str) else item.get("text", "")
+        for item in content
+        if isinstance(item, str) or (isinstance(item, dict) and item.get("type") == "text")
+    )
+
+
+def _publish_evidence(messages: list[ToolMessage], start_index: int) -> tuple[list, list]:
+    writer = get_stream_writer()
+    citations, media = [], []
+    for message in messages:
+        if not isinstance(message.artifact, dict) or message.status == "error":
+            continue
+        items = []
+        index_map = {}
+        for item in message.artifact.get("citations", []):
+            index = start_index + len(citations) + len(items) + 1
+            index_map[str(item.get("index", len(items) + 1))] = str(index)
+            items.append({**item, "index": index})
+        if items:
+            # Only relabel source headers, while keeping excerpts verbatim.
+            message.content = re.sub(
+                r"(?m)^\[(\d+)\](?=\s)",
+                lambda match: f"[{index_map.get(match[1], match[1])}]",
+                _text(message.content),
+            )
+            message.artifact = {**message.artifact, "citations": items}
+            citations.extend(items)
+        media.extend(message.artifact.get("media", []))
+    if citations:
+        writer({"type": "citations", "items": citations})
+    if media:
+        writer({"type": "media", "items": media})
+    return citations, media
 
 
 def build_agent_graph(
     model=None,
-    tool_list: Optional[List[BaseTool]] = None,
+    tool_list: list[BaseTool] | None = None,
     system_prompt: str = "",
+    temperature: float = 0.5,
+    max_tokens: int = 1024,
+    recursion_limit: int = 12,
+    checkpointer=None,
+    workspace_memory_path=None,
+    keep_recent_messages: int = 4,
 ):
-    """构建并编译 Agent 图。
-
-    Args:
-        model: 支持 ``bind_tools`` / ``ainvoke`` 的模型；None 时用配置中的 ChatOpenAI。
-        tool_list: 工具列表；None 时加载项目的 5 个 StructuredTool。
-        system_prompt: 工具使用约束与回答规范，作为 SystemMessage 注入。
-    """
     if model is None:
         from langchain_openai import ChatOpenAI
 
-        from config.setting import api_key, base_url, chat_model_name
+        from config.setting import DEFAULT_BASE_URL, DEFAULT_CHAT_MODEL, TIME_OUT, get_env
 
+        base_url = get_env("SILICONFLOW_BASE_URL", DEFAULT_BASE_URL) or DEFAULT_BASE_URL
+        # Custom OpenAI-compatible gateways may reject the stream_options field.
+        stream_usage = urlsplit(base_url).hostname in {
+            "api.siliconflow.cn", "api.siliconflow.com", "api.openai.com",
+        }
         model = ChatOpenAI(
-            model=chat_model_name,
-            api_key=api_key,
+            model=get_env("CHAT_MODEL", DEFAULT_CHAT_MODEL) or DEFAULT_CHAT_MODEL,
+            api_key=get_env("SILICONFLOW_API_KEY"),
             base_url=base_url,
             streaming=True,
+            stream_usage=stream_usage,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            timeout=TIME_OUT,
         )
 
+    model_name = getattr(model, "model_name", None)
+    if not isinstance(model_name, str) or not model_name:
+        model_name = type(model).__name__
     if tool_list is None:
-        from tools.tools_select import tools as default_tools
+        from tools.tools_select import tools
 
-        tool_list = default_tools
+        tool_list = tools
 
     tools = list(tool_list)
-    bound_model = model.bind_tools(tools)
+    bound_model = model.bind_tools(tools) if tools else model
+    tool_node = ToolNode(tools, handle_tool_errors="工具执行失败。")
+    policies = {tool.name: tool_policy(tool) for tool in tools}
+    general_tools = [tool for tool in tools if tool.name != "knowledge_search"]
+    if general_tools == tools:
+        general_model, general_tool_node = bound_model, tool_node
+    else:
+        general_model = model.bind_tools(general_tools) if general_tools else model
+        general_tool_node = ToolNode(general_tools, handle_tool_errors="工具执行失败。")
 
-    async def call_model(state: AgentState):
-        messages = list(state["messages"])
-        if system_prompt and not any(
-            isinstance(message, SystemMessage) for message in messages
-        ):
-            messages.insert(0, SystemMessage(content=system_prompt))
-        # astream 产生 token 级 on_chat_model_stream 事件供 SSE 输出；
-        # 聚合成一条消息后，tools_condition 才能拿到完整的 tool_calls。
-        reply = None
-        async for chunk in bound_model.astream(messages):
-            reply = chunk if reply is None else reply + chunk
-        if reply is None:
-            reply = AIMessage(content="")
-        return {"messages": [reply]}
+    async def call_model(state: AgentState, config: RunnableConfig):
+        instructions = system_prompt
+        telemetry = dict(state.get("telemetry") or new_telemetry())
+        if trace_id := current_trace_id():
+            telemetry["trace_id"] = trace_id
+        guarded = telemetry["termination_reason"] == "loop_guard"
+        scope = _kb_scope(state, config)
+        general_only = NO_KB_SCOPE in scope
+        active_model = general_model if general_only else bound_model
+        if guarded:
+            active_model = model
+            instructions += "\n重复工具调用已被阻止。根据已有信息直接回答，必要时说明缺少哪些依据。"
+        if general_only:
+            instructions += "\n当前会话仅使用通用对话与工具，禁止检索私有知识库。"
+        elif scope != ["all"]:
+            instructions += "\n当前允许检索的知识库：" + json.dumps(scope, ensure_ascii=False)
+        writer = get_stream_writer()
+        memory_path = workspace_memory_path if workspace_memory_path is not None else setting.WORKSPACE_MEMORY_PATH
+        memories = state.get("long_term_memories")
+        messages, compaction = assemble_and_compact_messages(
+            state["messages"], system_prompt=instructions,
+            workspace_memory_path=memory_path if state.get("include_workspace_memory", True) else None,
+            long_term_memories=memories,
+            context_budget_tokens=state.get("context_budget_tokens", DEFAULT_CONTEXT_BUDGET),
+            keep_recent_messages=keep_recent_messages,
+        )
+        included_ids = set(compaction.pop("included_memory_ids", ()))
+        if included_ids and not telemetry["llm_calls"]:
+            recalled = [item for item in memories if item.get("id") in included_ids]
+            telemetry["memories_recalled"] = recalled
+            writer({"type": "memories_recalled", "items": recalled})
+        telemetry["llm_calls"] += 1
+        telemetry["before_tokens"] = max(telemetry["before_tokens"], compaction["before_tokens"])
+        telemetry["after_tokens"] = compaction["after_tokens"]
+        if compaction["compacted"]:
+            telemetry["context_compacted"] = True
+            telemetry["context_compaction"] = compaction
+            writer({"type": "context_compacted", **compaction})
+
+        with span("sterlet.llm", model=model_name) as llm_span:
+            reply = None
+            saw_tool_calls = emitted_any = False
+            if hasattr(active_model, "astream"):
+                async for chunk in active_model.astream(messages):
+                    if not saw_tool_calls and (getattr(chunk, "tool_call_chunks", None) or chunk.tool_calls):
+                        saw_tool_calls = True
+                        if emitted_any:
+                            writer({"type": "token_reset"})
+                    if not saw_tool_calls and (delta := _text(chunk.content)):
+                        if not emitted_any:
+                            writer({"type": "status", "stage": "answering", "message": "正在输出回答"})
+                            emitted_any = True
+                        writer({"type": "token", "delta": delta, "answer": delta})
+                    reply = chunk if reply is None else reply + chunk
+            else:
+                reply = await active_model.ainvoke(messages)
+                if not reply.tool_calls and (delta := _text(reply.content)):
+                    writer({"type": "status", "stage": "answering", "message": "正在输出回答"})
+                    writer({"type": "token", "delta": delta, "answer": delta})
+            if reply is None:
+                reply = AIMessage(content="")
+            usage = add_model_usage(telemetry, reply, compaction["after_tokens"])
+            for key, value in usage.items():
+                llm_span.set_attribute("usage_source" if key == "source" else key, value)
+        if guarded and reply.tool_calls:
+            answer = "重复工具调用已停止，无法继续核实所需信息。"
+            writer({"type": "token", "delta": answer, "answer": answer})
+            reply = AIMessage(content=answer)
+        if reply.tool_calls:
+            calls = [
+                {**call, "id": call.get("id") or f"call-{telemetry['llm_calls']}-{index}"}
+                for index, call in enumerate(reply.tool_calls)
+            ]
+            reply = reply.model_copy(update={"tool_calls": calls})
+        return {
+            "messages": [*state["messages"], reply], "telemetry": telemetry,
+            "planned_tools": {call["name"]: policies.get(call["name"]) for call in reply.tool_calls},
+        }
+
+    async def call_tools(state: AgentState, config: RunnableConfig):
+        scope = _kb_scope(state, config)
+        batch = state.get("batch_messages", [])
+        message = state["messages"][-1]
+        call = message.tool_calls[len(batch)]
+        name = call["name"]
+        signature = call_signature(call)
+        repeat_count = state.get("repeat_count", 0) + 1 if signature == state.get("repeat_signature") else 1
+        policy = state["planned_tools"].get(name)
+        current_policy = policies.get(name)
+        telemetry = dict(state["telemetry"])
+        if trace_id := current_trace_id():
+            telemetry["trace_id"] = trace_id
+        error = ""
+        if repeat_count > MAX_CONSECUTIVE_CALLS or telemetry["termination_reason"] == "loop_guard":
+            error = "重复工具调用已拦截。请根据已有结果回答，或说明缺少的依据。"
+            telemetry["termination_reason"] = "loop_guard"
+        elif name == "knowledge_search" and NO_KB_SCOPE in scope:
+            error = "当前会话禁止检索私有知识库。"
+        elif policy is None:
+            error = "此工具不可用。"
+        elif policy["approval_policy"] == "deny":
+            error = "工具调用已被审批策略拦截。"
+        else:
+            # The policy that created the interrupt is checkpointed. Reenter
+            # that same interrupt before applying any newly configured policy.
+            requested = needs_approval(state.get("approval_mode", "auto"), policy)
+            if requested:
+                decision = resolve_approval(call, policy)
+                telemetry["approvals_requested"] += 1
+                if decision.get("decision") == "edit" and isinstance(decision.get("edited_args"), dict):
+                    call = {**call, "args": decision["edited_args"]}
+                elif decision.get("decision") != "approve":
+                    reason = str(decision.get("reason") or "用户未批准此工具调用。")
+                    error = f"工具调用已被拒绝：{reason}"
+            if current_policy is None or current_policy != policy:
+                error = error or "工具配置在执行前发生变更，请重新发起请求。"
+
+        writer = get_stream_writer()
+        writer({"type": "status", "stage": "tool", "message": "正在调用工具"})
+        identity = {"call_id": call["id"], "tool": name}
+        writer({"type": "tool_start", **identity, "input": call["args"]})
+        started = perf_counter()
+        scoped_config = {
+            **config,
+            "configurable": {**config.get("configurable", {}), "kb_scope": scope},
+        }
+        trace_tool = name if policy is not None else "unknown"
+        risk = policy["risk"] if policy is not None else "unknown"
+        with span(f"sterlet.tool.{trace_tool}", tool=trace_tool, risk=risk) as tool_span:
+            if error:
+                result = ToolMessage(content=error, name=name, tool_call_id=call["id"], status="error")
+            else:
+                active_tool_node = general_tool_node if NO_KB_SCOPE in scope else tool_node
+                single_call = message.model_copy(update={"tool_calls": [call]})
+                output = await active_tool_node.ainvoke(
+                    {**state, "messages": [*state["messages"][:-1], single_call]}, config=scoped_config,
+                )
+                result = output["messages"][0]
+                telemetry["tool_calls"] += 1
+            status = "error" if result.status == "error" else "ok"
+            tool_span.set_status(status)
+        step = {
+            **identity, "input": call["args"],
+            "duration_ms": round((perf_counter() - started) * 1000),
+            "status": status,
+            "preview": _text(result.content)[:400],
+        }
+        writer({"type": "tool_end", **{key: val for key, val in step.items() if key != "input"}})
+        batch = [*batch, result]
+        update = {
+            "batch_messages": batch, "steps": [*state.get("steps", []), step],
+            "repeat_signature": signature, "repeat_count": repeat_count, "telemetry": telemetry,
+        }
+        if len(batch) == len(message.tool_calls):
+            earlier = state.get("citations", [])
+            citations, media = _publish_evidence(batch, len(earlier))
+            update.update(
+                batch_messages=[], messages=[*state["messages"], *batch],
+                citations=[*earlier, *citations], media=[*state.get("media", []), *media],
+            )
+        return update
+
+    def after_model(state: AgentState):
+        return "tools" if state["messages"][-1].tool_calls else END
+
+    def after_tool(state: AgentState):
+        return "tools" if state["batch_messages"] else "agent"
 
     builder = StateGraph(AgentState)
     builder.add_node("agent", call_model)
-    builder.add_node("tools", ToolNode(tools))
+    builder.add_node("tools", call_tools)
     builder.add_edge(START, "agent")
-    builder.add_conditional_edges("agent", tools_condition)
-    builder.add_edge("tools", "agent")
-    return builder.compile()
+    builder.add_conditional_edges("agent", after_model)
+    builder.add_conditional_edges("tools", after_tool)
+    return builder.compile(checkpointer=checkpointer).with_config({"recursion_limit": recursion_limit})

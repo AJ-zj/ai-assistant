@@ -1,15 +1,14 @@
-"""当前时间工具。
-
-``text`` 为兼容早期签名的占位参数：时间由服务端本地时钟给出，
-LLM 按 args_schema 传入空对象时也能正常调用。
-"""
+"""Return the server's local time, weekday, and UTC offset."""
 
 from datetime import datetime
 
 
 class Get_time:
-    def run(self, text: str = ""):
-        return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    def run(self, text: str = "") -> str:
+        now = datetime.now().astimezone()
+        weekday = "一二三四五六日"[now.weekday()]
+        offset = now.strftime("%z")
+        return f"{now:%Y-%m-%d %H:%M:%S} 星期{weekday} UTC{offset[:3]}:{offset[3:]}"
 
 
 get_time = Get_time()

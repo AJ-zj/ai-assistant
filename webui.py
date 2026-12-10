@@ -74,9 +74,9 @@ with gr.Blocks(fill_width=True, fill_height=True, title="AI 私人助理") as de
                 kb_name_upload = gr.Dropdown(label="选择目标知识库", choices=[])
                 refresh_btn = gr.Button("🔄 刷新列表", scale=0)
             with gr.Row():
-                chunk_size = gr.Number(label="单段文本最大长度 (chunk_size)", value=128, minimum=1, maximum=800)
-                chunk_overlap = gr.Number(label="相邻文本重合长度 (chunk_overlap)", value=20, minimum=0, maximum=400)
-            file_upload = gr.Files(label="选择文件（支持 .txt .pdf .md .csv）")
+                chunk_size = gr.Number(label="单段文本最大长度", value=400, minimum=64, maximum=1500, precision=0)
+                chunk_overlap = gr.Number(label="相邻文本重合长度", value=60, minimum=0, maximum=400, precision=0)
+            file_upload = gr.Files(label="选择文件（.txt、.pdf、.md、.csv、.docx、.xlsx、.xls）")
             file_uploaded = gr.Files(label="已累积选择的文件", visible=False)
             upload_button = gr.Button("⬆️ 上传并向量化", variant="primary")
             upload_message_box = gr.Markdown(visible=False)

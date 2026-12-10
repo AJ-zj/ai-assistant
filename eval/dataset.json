@@ -1,0 +1,46 @@
+{
+  "version": "phase-3a-v1",
+  "documents": [
+    {"kb": "people", "file": "年假手册.md", "text": "年假申请须通过员工门户提交，至少提前三个工作日。主管批准后门户会发送确认通知。"},
+    {"kb": "people", "file": "差旅报销.md", "text": "差旅报销应在返程后十个工作日内提交。员工需要在财务门户上传发票和行程单。"},
+    {"kb": "people", "file": "onboarding.md", "text": "New hires receive a security badge and laptop on their first day. Ask reception for your badge before coming upstairs."},
+    {"kb": "people", "file": "leave-calendar.md", "text": "The leave calendar displays office holidays and scheduled absences. Staff can view upcoming vacations by team."},
+    {"kb": "operations", "file": "backup-runbook.md", "text": "Database backup snapshots run every night at 02:15 UTC. Restore a snapshot to a staging database and verify the integrity report before replacing any data."},
+    {"kb": "operations", "file": "rollout-policy.md", "text": "Canary deployment starts with traffic at five percent. Compare error rates against the baseline before moving to a full rollout. File an incident if the error rate rises."},
+    {"kb": "operations", "file": "incident-hotline.md", "text": "Incident hotline: dial extension 4821 for emergency support. The on-call engineer will assign an incident commander."},
+    {"kb": "operations", "file": "on-call-guide.md", "text": "The engineer on call checks alerts for service incidents. Use the team directory to find an on-call engineer for each service."},
+    {"kb": "operations", "file": "监控告警.md", "text": "监控告警触发后，值班工程师应确认影响范围并建立故障记录。若收到同一告警多次，只需保留一条记录。"},
+    {"kb": "operations", "file": "network-maintenance.md", "text": "Network maintenance happens on the second Tuesday of each month. Site admins receive an email three days before maintenance."},
+    {"kb": "operations", "file": "test-cases.md", "text": "Traffic test definitions: rollout, full load, canary, baseline, and deployment. Traffic test terms: rollout, full load, canary, baseline, and deployment."}
+  ],
+  "queries": [
+    {"id": "leave-cn", "query": "年假申请", "expected_files": ["年假手册.md"]},
+    {"id": "reimbursement-cn", "query": "差旅报销 发票", "expected_files": ["差旅报销.md"]},
+    {"id": "onboarding-en", "query": "security badge", "expected_files": ["onboarding.md"]},
+    {"id": "recovery-en", "query": "restore a snapshot", "expected_files": ["backup-runbook.md"]},
+    {"id": "hotline-en", "query": "incident hotline", "expected_files": ["incident-hotline.md"]},
+    {"id": "rollout-en", "query": "canary deployment", "expected_files": ["rollout-policy.md"]},
+    {"id": "expense-cross-language", "query": "travel reimbursement receipts", "expected_files": ["差旅报销.md"]},
+    {"id": "backup-cross-language", "query": "灾难恢复备份", "expected_files": ["backup-runbook.md"]}
+  ],
+  "routing": [
+    {"id": "grounded-kb", "request": "知识库查询：年假申请", "expected_tool": "knowledge_search", "expected_text": "至少提前三个工作日", "refusal": false},
+    {"id": "ungrounded-kb", "request": "知识库查询：ZXQ000999", "expected_tool": "knowledge_search", "expected_text": "没有找到依据", "refusal": true},
+    {"id": "ungrounded-kb-en", "request": "知识库查询：unicorn certification", "expected_tool": "knowledge_search", "expected_text": "没有找到依据", "refusal": true},
+    {"id": "stdio-mcp", "request": "What are the office hours for support?", "expected_tool": "mcp__eval__office_hours", "expected_text": "09:00-17:00 UTC", "refusal": false},
+    {"id": "ordinary-chat", "request": "你好！", "expected_tool": null, "expected_text": "你好", "refusal": false}
+  ],
+  "compaction": [
+    {"id": "project-code", "old_fact": "鹭湾项目唯一交付编号是 LW-2039。请记住这个编号。", "key_fact": "LW-2039", "recent": ["这个周末要下雨吗？", "周末天气可能变化。", "我今天会带雨伞。", "请告诉我最早记录的编号。"]},
+    {"id": "recovery-code", "old_fact": "The only approved recovery reference is BC-7210. Preserve this reference.", "key_fact": "BC-7210", "recent": ["I moved the latest meeting.", "The calendar has been updated.", "Thank you for confirming.", "What was the original reference?"]}
+  ],
+  "approvals": [
+    {"id": "approve", "code": "print(2 + 3)", "decision": "approve", "expected_code": "print(2 + 3)", "expected_output": "5"},
+    {"id": "edit", "code": "print(2 + 3)", "decision": "edit", "edited_code": "print(4 + 5)", "expected_code": "print(4 + 5)", "expected_output": "9"},
+    {"id": "reject", "code": "print(2 + 3)", "decision": "reject", "reason": "先复核输入", "expected_code": null}
+  ],
+  "loops": [
+    {"id": "repeat-english", "text": "same input", "first_blocked_attempt": 3},
+    {"id": "repeat-unicode", "text": "重复的输入", "first_blocked_attempt": 3}
+  ]
+}
