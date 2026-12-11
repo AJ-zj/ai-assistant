@@ -4,6 +4,10 @@ from auth.security import client_ip, current_identity
 from .base import TIMESTAMP, connect_db
 
 
+# Set by chat handlers once _turn_events owns the turn's final audit row, so
+# middleware failure auditing does not write a second row for the same request.
+TURN_AUDITED_SCOPE_KEY = "sterlet.turn_audited"
+
 # Route templates avoid copying user-provided paths, queries or request bodies into failure logs.
 _AUDITED_ROUTES = {
     ("POST", "/knowledgebase/create_kb"): ("create_kb", "knowledge_base"),
@@ -15,6 +19,8 @@ _AUDITED_ROUTES = {
     ("POST", "/knowledgebase/search_all_kbs"): ("search_kb", "knowledge_base"),
     ("PATCH", "/knowledgebase/{kb_name}/docs/{filename}/acl"): ("acl_update", "document"),
     ("DELETE", "/chat/sessions/{session_id}"): ("session_delete", "session"),
+    ("POST", "/chat/agent_chat"): ("chat_turn", "session"),
+    ("POST", "/chat/approve"): ("chat_approve", "session"),
     ("DELETE", "/api/memory/items/{memory_id}"): ("memory_delete", "memory"),
     ("DELETE", "/api/mcp/servers/{name}"): ("mcp_delete", "mcp_server"),
     ("POST", "/api/auth/api_keys"): ("api_key_create", "api_key"),
@@ -22,7 +28,10 @@ _AUDITED_ROUTES = {
 }
 
 
-def record_failed_route(method, route):
+def record_failed_route(method, route, scope=None):
+    # A chat turn that entered _turn_events already owns its final audit row.
+    if scope is not None and scope.get(TURN_AUDITED_SCOPE_KEY):
+        return
     operation = _AUDITED_ROUTES.get((method, route))
     if operation:
         with connect_db() as db:

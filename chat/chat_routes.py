@@ -37,6 +37,8 @@ from agent.telemetry import span, start_turn
 from config import setting
 from config.prompt import AGENT_SYSTEM_PROMPT
 from db_server import session_repository as sessions
+from db_server.audit_repository import TURN_AUDITED_SCOPE_KEY, record
+from db_server.base import connect_db
 from db_server.knowledge_base_repository import kb_catalog_for_scope
 from knowledgebase_server.loader.load import data_loader
 from utils.http_origin import require_same_origin
@@ -249,6 +251,15 @@ def _status_event(stage: str, message: str) -> dict:
     return {"type": "status", "stage": stage, "message": message}
 
 
+def _record_turn_audit(action: str, session_id: str, status: str) -> None:
+    """Write one audit row off the event loop; a DB failure never breaks the response."""
+    try:
+        with connect_db() as db:
+            record(db, action, "session", session_id, status=status)
+    except Exception as exc:
+        logger.warning("会话轮次审计写入失败 (%s)", type(exc).__name__)
+
+
 def _graph_config(session_id: str) -> dict:
     return {"recursion_limit": RECURSION_LIMIT, "configurable": {"thread_id": session_id}}
 
@@ -419,6 +430,10 @@ async def _turn_events(session: dict, turn: dict, graph_input, result: dict):
             if error and trace_status not in {"timeout", "recursion_limit"}:
                 trace_status = "error"
             trace.finish(trace_status)
+            audit_status = "success" if error is None and (finished or pause is not None) else "failure"
+            await run_in_threadpool(
+                _record_turn_audit, turn.get("audit_action", "chat_turn"), session_id, audit_status,
+            )
 
     if error:
         result["error"] = error
@@ -553,6 +568,7 @@ async def agent_chat(req: Request):
             "temperature": request_obj.temperature, "max_tokens": request_obj.max_tokens,
             "enable_mcp": request_obj.enable_mcp and same_origin,
             "enable_memory": request_obj.enable_memory and same_origin,
+            "audit_action": "chat_turn",
         }
         graph_input = {
             "messages": build_messages(request_obj, documents, stored_history),
@@ -565,6 +581,7 @@ async def agent_chat(req: Request):
     except BaseException:
         release_session(session_id)
         raise
+    req.scope[TURN_AUDITED_SCOPE_KEY] = True
     return await _chat_response(session, turn, graph_input, request_obj)
 
 
@@ -586,12 +603,14 @@ async def approve(body: ApprovalRequest, request: Request):
         interruption, state = pending
         if body.interrupt_id is not None and interruption.id != body.interrupt_id:
             raise HTTPException(status_code=409, detail="审批请求已变更，请刷新后重试")
-        turn = state["turn"]
+        turn = dict(state["turn"])
+        turn["audit_action"] = "chat_approve"
         decision = body.model_dump(include={"decision", "edited_args", "reason"})
         command = Command(resume={interruption.id: decision})
     except BaseException:
         release_session(session_id)
         raise
+    request.scope[TURN_AUDITED_SCOPE_KEY] = True
     return await _chat_response(session, turn, command, body)
 
 

@@ -19,7 +19,27 @@ python app_server.py
 
 联网搜索按博查、SerpAPI、Bing 顺序尝试，前两项可分别配置 `BOCHA_API_KEY` 和 `SERPAPI_API_KEY`。免密钥通道需要访问互联网。
 
-`web_fetch` 可读取指定的公网 HTTP(S) 网页并生成引用。可选 Gradio 客户端（`python webui.py`，绑定 127.0.0.1:7900）和浏览器渲染依赖包含在 `requirements-dev.txt`。安装该清单后，需要渲染 JavaScript 页面时运行 `python -m playwright install chromium` 安装 Chromium。
+`web_fetch` 可读取指定的公网 HTTP(S) 网页并生成引用。浏览器渲染依赖包含在 `requirements-dev.txt`；安装该清单后，需要渲染 JavaScript 页面时运行 `python -m playwright install chromium` 安装 Chromium。
+
+## 账号与鉴权
+
+默认启用鉴权（`AUTH_REQUIRED=true`）。启动前必须在 `.env` 配置 `JWT_SECRET`，长度至少 32 个字符；缺失或过短会在启动时立即报错并拒绝启动。生成命令：
+
+```powershell
+python -c "import secrets; print(secrets.token_urlsafe(48))"
+```
+
+登录成功后签发的 Access Token 使用 HS256，包含 `exp`、`iat`、`jti` 声明；有效期由 `JWT_EXPIRE_MINUTES` 控制，默认 120 分钟且上限为 120 分钟。`POST /api/auth/logout` 会立即吊销当前 `jti`，使该令牌失效。
+
+- **管理员初始化与邀请码注册**：首个注册的账号（Web 工作台弹窗或 `POST /api/auth/register`）自动成为 `admin`，并保留 `default` 租户标识以兼容已有本地数据。首个账号创建后系统默认关闭公开注册（`ALLOW_REGISTRATION=false`）；新增成员需由 `admin` 调用 `POST /api/auth/invites` 生成 24 小时有效期的一次性邀请码后注册，或由 `admin` 调用 `POST /api/auth/users` 代建账号。登录（`POST /api/auth/login`）带防爆破锁定：同一客户端 IP 与用户名连续失败 5 次锁定 5 分钟，返回 `429` 与 `Retry-After`。
+- **API Key 用法**：可通过 `POST /api/auth/api_keys` 创建持久化密钥，明文仅在创建时返回一次，格式为 `sk-sterlet-...`；服务端只保存 SHA-256 哈希。可用 `GET /api/auth/api_keys` 查询元数据，用 `DELETE /api/auth/api_keys/{key_id}` 吊销。调用受保护接口时在请求头携带：
+
+  ```http
+  X-API-Key: sk-sterlet-...
+  ```
+
+  `X-API-Key` 不能与 `Authorization: Bearer ...` 同时传入；写接口在服务启用同源校验时仍须使用同源 `Origin` 或按策略部署。
+- **安全警告**：`AUTH_REQUIRED=false` 仅限本机单人调试使用。严禁在多人共享、内网团队或公网环境使用 `AUTH_REQUIRED=false`，否则所有请求均回退到无认证本地身份，丧失多租户隔离与 `/media`、文档级 ACL 保护。
 
 ## Web 工作台
 
@@ -50,7 +70,7 @@ python app_server.py
 - 如需使用 SiliconFlow，配置 `SILICONFLOW_API_KEY` 和 `VISION_MODEL`（例如 `Qwen/Qwen2.5-VL-72B-Instruct`）。同时配置两家时，默认优先 DashScope。设置 `VISION_PROVIDER=siliconflow` 可指定 SiliconFlow。视觉服务会收到图片或需 OCR 的 PDF 页面。
 - 缺少视觉配置或供应商调用失败时，图片对话会收到可读提示并继续。系统弹窗和 `GET /api/status` 会显示当前的视觉可用状态。
 
-默认流协议为 `v2`，每个 SSE 帧包含一个 JSON 事件。客户端可以按 `type` 处理 `session`、`status`、`tool_start`、`tool_end`、`citations`、`media`、`token`、`token_reset`、`done` 和 `error`。收到 `token_reset` 时清空当前回答草稿，继续接收后续正文。`kb_scope` 使用 `[":none"]` 时仅启用通用对话与工具。设置 `stream_protocol` 为 `legacy` 会返回逐行的 `{"answer": "..."}`，设置 `stream` 为 `false` 会返回完整 JSON。
+默认流协议为 `v2`，每个 SSE 帧包含一个 JSON 事件。客户端可以按 `type` 处理 `session`、`status`、`tool_start`、`tool_end`、`citations`、`media`、`token`、`token_reset`、`done` 和 `error`。收到 `token_reset` 时清空当前回答草稿，继续接收后续正文。`kb_scope` 使用 `["__none__"]` 时仅启用通用对话与工具（兼容旧值 `[":none"]`）。设置 `stream_protocol` 为 `legacy` 会返回逐行的 `{"answer": "..."}`，设置 `stream` 为 `false` 会返回完整 JSON。
 
 `GET` 和 `POST /chat/sessions` 用于列出或创建会话。对 `/chat/sessions/{session_id}` 使用 `GET`、`PATCH` 或 `DELETE`，可以读取消息、修改标题和检索范围，或删除会话。
 

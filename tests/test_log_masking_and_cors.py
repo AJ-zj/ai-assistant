@@ -109,7 +109,7 @@ class CORSTest(unittest.TestCase):
         ):
             os.environ.pop("CORS_ALLOW_ORIGINS", None)
             self.assertEqual(cors_allow_origins(), [
-                "http://127.0.0.1:6605", "http://localhost:6605", "http://127.0.0.1:7900",
+                "http://127.0.0.1:6605", "http://localhost:6605",
             ])
             os.environ["CORS_ALLOW_ORIGINS"] = "https://example.org , *,https://example.org"
             self.assertEqual(cors_allow_origins(), ["https://example.org"])

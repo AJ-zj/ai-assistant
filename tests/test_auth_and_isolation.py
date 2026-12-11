@@ -13,6 +13,7 @@ from unittest.mock import patch
 import jwt
 from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage, ToolMessage
+from langchain_core.tools import StructuredTool
 
 import app_server
 from agent.graph import build_agent_graph
@@ -32,6 +33,34 @@ class SearchModel:
         return AIMessage(content="", tool_calls=[
             {"name": "knowledge_search", "id": "acl-check", "args": {"query": "needle"}}
         ])
+
+
+class _ReplyModel:
+    def __init__(self, *replies):
+        self.replies = iter(replies)
+
+    def bind_tools(self, tools):
+        return self
+
+    async def ainvoke(self, messages):
+        return next(self.replies)
+
+
+class _BrokenModel:
+    def bind_tools(self, tools):
+        return self
+
+    async def ainvoke(self, messages):
+        raise RuntimeError("offline fixture failure")
+
+
+def _approval_tool():
+    def echo(code: str):
+        return f"[1] {code}", {"citations": [], "media": []}
+
+    return StructuredTool.from_function(
+        echo, name="code_interpreter", description="离线审计测试工具", response_format="content_and_artifact",
+    )
 
 
 class AuthIsolationTest(unittest.TestCase):
@@ -291,3 +320,96 @@ class AuthIsolationTest(unittest.TestCase):
         own = self.client.get("/api/audit/logs", headers=self.b).json()["logs"]
         self.assertTrue(own)
         self.assertTrue(all(row["user_id"] == reader["user_id"] for row in own))
+
+    def _audit_rows(self, action=None):
+        url = "/api/audit/logs?limit=200"
+        if action:
+            url += "&action=" + action
+        return self.client.get(url, headers=self.a).json()["logs"]
+
+    def test_chat_turn_audit_records_success_without_query(self):
+        admin, _ = self.accounts()
+        secret_query = "AUDIT-SECRET-QUESTION-ALPHA-42"
+        model = _ReplyModel(AIMessage(content="已收到"))
+        with patch("chat.chat_routes.build_agent_graph",
+                   side_effect=lambda **kwargs: build_agent_graph(model=model, **kwargs)):
+            response = self.client.post("/chat/agent_chat", headers=self.a, json={
+                "query": secret_query, "stream": False, "enable_memory": False,
+            })
+        self.assertEqual(response.status_code, 200, response.text)
+        session_id = response.json()["session_id"]
+        rows = self._audit_rows("chat_turn")
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["resource_type"], "session")
+        self.assertEqual(rows[0]["resource_id"], session_id)
+        self.assertEqual(rows[0]["status"], "success")
+        self.assertEqual(rows[0]["user_id"], admin["user_id"])
+        logs = self.client.get("/api/audit/logs?limit=200", headers=self.a).text
+        for secret in (secret_query, "已收到"):
+            self.assertNotIn(secret, logs)
+
+    def test_chat_approve_audit_records_success_without_payload(self):
+        self.accounts()
+        tool = _approval_tool()
+        model = _ReplyModel(
+            AIMessage(content="", tool_calls=[{
+                "name": "code_interpreter", "id": "audit-call-1",
+                "args": {"code": "AUDIT-SECRET-TOOL-BETA-77"},
+            }]),
+            AIMessage(content="审批完成"),
+        )
+        with patch("chat.chat_routes.build_agent_graph", side_effect=lambda **kwargs: build_agent_graph(
+            model=model, **{**kwargs, "tool_list": [tool]},
+        )):
+            response = self.client.post("/chat/agent_chat", headers=self.a, json={
+                "query": "AUDIT-SECRET-QUESTION-BETA-77", "approval_mode": "ask_sensitive",
+                "enable_memory": False,
+            })
+            paused = [json.loads(line[6:]) for line in response.iter_lines() if line.startswith("data: ")]
+            self.assertEqual(paused[-1]["type"], "approval_required")
+            session_id = paused[-1]["session_id"]
+            response = self.client.post("/chat/approve", headers=self.a, json={
+                "session_id": session_id, "interrupt_id": paused[-1]["interrupt_id"], "decision": "approve",
+            })
+            finished = [json.loads(line[6:]) for line in response.iter_lines() if line.startswith("data: ")]
+        self.assertEqual(finished[-1]["type"], "done")
+        turns = [row for row in self._audit_rows("chat_turn") if row["resource_id"] == session_id]
+        approvals = [row for row in self._audit_rows("chat_approve") if row["resource_id"] == session_id]
+        self.assertEqual(len(turns), 1)
+        self.assertEqual(len(approvals), 1)
+        for row in (*turns, *approvals):
+            self.assertEqual((row["resource_type"], row["status"]), ("session", "success"))
+        logs = self.client.get("/api/audit/logs?limit=200", headers=self.a).text
+        for secret in ("AUDIT-SECRET-QUESTION-BETA-77", "AUDIT-SECRET-TOOL-BETA-77", "审批完成"):
+            self.assertNotIn(secret, logs)
+
+    def test_chat_turn_failure_is_recorded_once(self):
+        self.accounts()
+        secret_query = "AUDIT-SECRET-QUESTION-GAMMA-91"
+        with patch("chat.chat_routes.build_agent_graph",
+                   side_effect=lambda **kwargs: build_agent_graph(model=_BrokenModel(), **kwargs)):
+            response = self.client.post("/chat/agent_chat", headers=self.a, json={
+                "query": secret_query, "stream": False, "enable_memory": False,
+            })
+        self.assertEqual(response.status_code, 502, response.text)
+        session_id = response.json()["session_id"]
+        rows = self._audit_rows("chat_turn")
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["resource_type"], "session")
+        self.assertEqual(rows[0]["resource_id"], session_id)
+        self.assertEqual(rows[0]["status"], "failure")
+        self.assertNotIn(secret_query, self.client.get("/api/audit/logs?limit=200", headers=self.a).text)
+
+    def test_forbidden_chat_route_is_audited_as_failure(self):
+        self.accounts()
+        session_id = self.client.post("/chat/sessions", headers=self.b,
+                                      json={"title": "foreign"}).json()["session_id"]
+        response = self.client.post("/chat/agent_chat", headers=self.a, json={
+            "session_id": session_id, "query": "AUDIT-SECRET-FOREIGN-DELTA-13", "stream": False,
+        })
+        self.assertEqual(response.status_code, 403, response.text)
+        rows = self._audit_rows("chat_turn")
+        self.assertEqual(len(rows), 1)
+        self.assertEqual((rows[0]["resource_type"], rows[0]["status"]), ("session", "failure"))
+        self.assertNotIn("AUDIT-SECRET-FOREIGN-DELTA-13",
+                         self.client.get("/api/audit/logs?limit=200", headers=self.a).text)

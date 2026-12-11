@@ -50,7 +50,7 @@ def mcp_enabled() -> bool:
 
 
 def cors_allow_origins() -> list[str]:
-    defaults = "http://127.0.0.1:6605,http://localhost:6605,http://127.0.0.1:7900"
+    defaults = "http://127.0.0.1:6605,http://localhost:6605"
     origins = (part.strip() for part in get_env("CORS_ALLOW_ORIGINS", defaults).split(","))
     return list(dict.fromkeys(origin for origin in origins if origin and "*" not in origin))
 

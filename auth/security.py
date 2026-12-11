@@ -173,7 +173,7 @@ class IdentityMiddleware:
                 if response_status >= 400 and identity is not None:
                     from db_server.audit_repository import record_failed_route
                     route = getattr(scope.get("route"), "path", "")
-                    await run_in_threadpool(record_failed_route, request.method, route)
+                    await run_in_threadpool(record_failed_route, request.method, route, scope)
             finally:
                 client_ip.reset(ip_token)
                 _identity.reset(token)
