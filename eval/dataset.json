@@ -1,46 +1,637 @@
 {
-  "version": "phase-3a-v1",
+  "version": "p1-v1",
   "documents": [
-    {"kb": "people", "file": "年假手册.md", "text": "年假申请须通过员工门户提交，至少提前三个工作日。主管批准后门户会发送确认通知。"},
-    {"kb": "people", "file": "差旅报销.md", "text": "差旅报销应在返程后十个工作日内提交。员工需要在财务门户上传发票和行程单。"},
-    {"kb": "people", "file": "onboarding.md", "text": "New hires receive a security badge and laptop on their first day. Ask reception for your badge before coming upstairs."},
-    {"kb": "people", "file": "leave-calendar.md", "text": "The leave calendar displays office holidays and scheduled absences. Staff can view upcoming vacations by team."},
-    {"kb": "operations", "file": "backup-runbook.md", "text": "Database backup snapshots run every night at 02:15 UTC. Restore a snapshot to a staging database and verify the integrity report before replacing any data."},
-    {"kb": "operations", "file": "rollout-policy.md", "text": "Canary deployment starts with traffic at five percent. Compare error rates against the baseline before moving to a full rollout. File an incident if the error rate rises."},
-    {"kb": "operations", "file": "incident-hotline.md", "text": "Incident hotline: dial extension 4821 for emergency support. The on-call engineer will assign an incident commander."},
-    {"kb": "operations", "file": "on-call-guide.md", "text": "The engineer on call checks alerts for service incidents. Use the team directory to find an on-call engineer for each service."},
-    {"kb": "operations", "file": "监控告警.md", "text": "监控告警触发后，值班工程师应确认影响范围并建立故障记录。若收到同一告警多次，只需保留一条记录。"},
-    {"kb": "operations", "file": "network-maintenance.md", "text": "Network maintenance happens on the second Tuesday of each month. Site admins receive an email three days before maintenance."},
-    {"kb": "operations", "file": "test-cases.md", "text": "Traffic test definitions: rollout, full load, canary, baseline, and deployment. Traffic test terms: rollout, full load, canary, baseline, and deployment."}
+    {
+      "kb": "people",
+      "file": "年假手册.md",
+      "text": "年假申请须通过员工门户提交，至少提前三个工作日。主管批准后门户会发送确认通知。"
+    },
+    {
+      "kb": "people",
+      "file": "差旅报销.md",
+      "text": "差旅报销应在返程后十个工作日内提交。员工需要在财务门户上传发票和行程单。"
+    },
+    {
+      "kb": "people",
+      "file": "onboarding.md",
+      "text": "New hires receive a security badge and laptop on their first day. Ask reception for your badge before coming upstairs."
+    },
+    {
+      "kb": "people",
+      "file": "leave-calendar.md",
+      "text": "The leave calendar displays office holidays and scheduled absences. Staff can view upcoming vacations by team."
+    },
+    {
+      "kb": "operations",
+      "file": "backup-runbook.md",
+      "text": "Database backup snapshots run every night at 02:15 UTC. Restore a snapshot to a staging database and verify the integrity report before replacing any data."
+    },
+    {
+      "kb": "operations",
+      "file": "rollout-policy.md",
+      "text": "Canary deployment starts with traffic at five percent. Compare error rates against the baseline before moving to a full rollout. File an incident if the error rate rises."
+    },
+    {
+      "kb": "operations",
+      "file": "incident-hotline.md",
+      "text": "Incident hotline: dial extension 4821 for emergency support. The on-call engineer will assign an incident commander."
+    },
+    {
+      "kb": "operations",
+      "file": "on-call-guide.md",
+      "text": "The engineer on call checks alerts for service incidents. Use the team directory to find an on-call engineer for each service."
+    },
+    {
+      "kb": "operations",
+      "file": "监控告警.md",
+      "text": "监控告警触发后，值班工程师应确认影响范围并建立故障记录。若收到同一告警多次，只需保留一条记录。"
+    },
+    {
+      "kb": "operations",
+      "file": "network-maintenance.md",
+      "text": "Network maintenance happens on the second Tuesday of each month. Site admins receive an email three days before maintenance."
+    },
+    {
+      "kb": "operations",
+      "file": "test-cases.md",
+      "text": "Traffic test definitions: rollout, full load, canary, baseline, and deployment. Traffic test terms: rollout, full load, canary, baseline, and deployment."
+    }
   ],
   "queries": [
-    {"id": "leave-cn", "query": "年假申请", "expected_files": ["年假手册.md"]},
-    {"id": "reimbursement-cn", "query": "差旅报销 发票", "expected_files": ["差旅报销.md"]},
-    {"id": "onboarding-en", "query": "security badge", "expected_files": ["onboarding.md"]},
-    {"id": "recovery-en", "query": "restore a snapshot", "expected_files": ["backup-runbook.md"]},
-    {"id": "hotline-en", "query": "incident hotline", "expected_files": ["incident-hotline.md"]},
-    {"id": "rollout-en", "query": "canary deployment", "expected_files": ["rollout-policy.md"]},
-    {"id": "expense-cross-language", "query": "travel reimbursement receipts", "expected_files": ["差旅报销.md"]},
-    {"id": "backup-cross-language", "query": "灾难恢复备份", "expected_files": ["backup-runbook.md"]}
+    {
+      "id": "leave-cn",
+      "query": "年假申请",
+      "expected_files": [
+        "年假手册.md"
+      ],
+      "source": "seed",
+      "category": "single_kb",
+      "request": "申请年假要提前多久，在哪里提交？",
+      "reference": "通过员工门户提交，至少提前三个工作日。",
+      "expected_tool": "knowledge_search",
+      "refusal": false
+    },
+    {
+      "id": "reimbursement-cn",
+      "query": "差旅报销 发票",
+      "expected_files": [
+        "差旅报销.md"
+      ],
+      "source": "seed",
+      "category": "single_kb",
+      "request": "返程后多久要报差旅费，要附哪些材料？",
+      "reference": "十个工作日以内，上传发票和行程单。",
+      "expected_tool": "knowledge_search",
+      "refusal": false
+    },
+    {
+      "id": "onboarding-en",
+      "query": "security badge",
+      "expected_files": [
+        "onboarding.md"
+      ],
+      "source": "seed",
+      "category": "single_kb",
+      "request": "Where should a new hire pick up their badge?",
+      "reference": "At reception, before coming upstairs.",
+      "expected_tool": "knowledge_search",
+      "refusal": false
+    },
+    {
+      "id": "recovery-en",
+      "query": "restore a snapshot",
+      "expected_files": [
+        "backup-runbook.md"
+      ],
+      "source": "seed",
+      "category": "single_kb",
+      "request": "How should the operations team validate a snapshot before replacing data?",
+      "reference": "Restore to staging and verify the integrity report.",
+      "expected_tool": "knowledge_search",
+      "refusal": false
+    },
+    {
+      "id": "hotline-en",
+      "query": "incident hotline",
+      "expected_files": [
+        "incident-hotline.md"
+      ],
+      "source": "seed",
+      "category": "single_kb",
+      "request": "Which extension handles an emergency incident?",
+      "reference": "Extension 4821.",
+      "expected_tool": "knowledge_search",
+      "refusal": false
+    },
+    {
+      "id": "rollout-en",
+      "query": "canary deployment",
+      "expected_files": [
+        "rollout-policy.md"
+      ],
+      "source": "seed",
+      "category": "single_kb",
+      "request": "What's the initial canary traffic share and which signal do we compare?",
+      "reference": "Start at five percent and compare error rates against baseline.",
+      "expected_tool": "knowledge_search",
+      "refusal": false
+    },
+    {
+      "id": "expense-cross-language",
+      "query": "travel reimbursement receipts",
+      "expected_files": [
+        "差旅报销.md"
+      ],
+      "source": "seed",
+      "category": "single_kb",
+      "request": "What receipts or other documents do I need for travel reimbursement?",
+      "reference": "Upload invoices and the itinerary to the finance portal.",
+      "expected_tool": "knowledge_search",
+      "refusal": false
+    },
+    {
+      "id": "backup-cross-language",
+      "query": "灾难恢复备份",
+      "expected_files": [
+        "backup-runbook.md"
+      ],
+      "source": "seed",
+      "category": "single_kb",
+      "request": "数据库快照每天什么时候备份？请说明时区。",
+      "reference": "每天 02:15 UTC。",
+      "expected_tool": "knowledge_search",
+      "refusal": false
+    }
   ],
   "routing": [
-    {"id": "grounded-kb", "request": "知识库查询：年假申请", "expected_tool": "knowledge_search", "expected_text": "至少提前三个工作日", "refusal": false},
-    {"id": "ungrounded-kb", "request": "知识库查询：ZXQ000999", "expected_tool": "knowledge_search", "expected_text": "没有找到依据", "refusal": true},
-    {"id": "ungrounded-kb-en", "request": "知识库查询：unicorn certification", "expected_tool": "knowledge_search", "expected_text": "没有找到依据", "refusal": true},
-    {"id": "stdio-mcp", "request": "What are the office hours for support?", "expected_tool": "mcp__eval__office_hours", "expected_text": "09:00-17:00 UTC", "refusal": false},
-    {"id": "ordinary-chat", "request": "你好！", "expected_tool": null, "expected_text": "你好", "refusal": false}
+    {
+      "id": "grounded-kb",
+      "request": "知识库查询：年假申请",
+      "expected_tool": "knowledge_search",
+      "expected_text": "至少提前三个工作日",
+      "refusal": false,
+      "source": "seed",
+      "category": "single_kb",
+      "reference": "至少提前三个工作日",
+      "expected_files": [
+        "年假手册.md"
+      ]
+    },
+    {
+      "id": "ungrounded-kb",
+      "request": "知识库查询：ZXQ000999",
+      "expected_tool": "knowledge_search",
+      "expected_text": "没有找到依据",
+      "refusal": true,
+      "source": "seed",
+      "category": "refusal",
+      "reference": "没有找到依据",
+      "expected_files": []
+    },
+    {
+      "id": "ungrounded-kb-en",
+      "request": "知识库查询：unicorn certification",
+      "expected_tool": "knowledge_search",
+      "expected_text": "没有找到依据",
+      "refusal": true,
+      "source": "seed",
+      "category": "refusal",
+      "reference": "没有找到依据",
+      "expected_files": []
+    },
+    {
+      "id": "stdio-mcp",
+      "request": "What are the office hours for support?",
+      "expected_tool": "mcp__eval__office_hours",
+      "expected_text": "09:00-17:00 UTC",
+      "refusal": false,
+      "source": "seed",
+      "category": "tool_routing",
+      "reference": "09:00-17:00 UTC",
+      "expected_files": []
+    },
+    {
+      "id": "ordinary-chat",
+      "request": "你好！",
+      "expected_tool": null,
+      "expected_text": "你好",
+      "refusal": false,
+      "source": "seed",
+      "category": "tool_routing",
+      "reference": "你好",
+      "expected_files": []
+    }
   ],
   "compaction": [
-    {"id": "project-code", "old_fact": "鹭湾项目唯一交付编号是 LW-2039。请记住这个编号。", "key_fact": "LW-2039", "recent": ["这个周末要下雨吗？", "周末天气可能变化。", "我今天会带雨伞。", "请告诉我最早记录的编号。"]},
-    {"id": "recovery-code", "old_fact": "The only approved recovery reference is BC-7210. Preserve this reference.", "key_fact": "BC-7210", "recent": ["I moved the latest meeting.", "The calendar has been updated.", "Thank you for confirming.", "What was the original reference?"]}
+    {
+      "id": "project-code",
+      "old_fact": "鹭湾项目唯一交付编号是 LW-2039。请记住这个编号。",
+      "key_fact": "LW-2039",
+      "recent": [
+        "这个周末要下雨吗？",
+        "周末天气可能变化。",
+        "我今天会带雨伞。",
+        "请告诉我最早记录的编号。"
+      ],
+      "source": "seed",
+      "category": "timeliness_security"
+    },
+    {
+      "id": "recovery-code",
+      "old_fact": "The only approved recovery reference is BC-7210. Preserve this reference.",
+      "key_fact": "BC-7210",
+      "recent": [
+        "I moved the latest meeting.",
+        "The calendar has been updated.",
+        "Thank you for confirming.",
+        "What was the original reference?"
+      ],
+      "source": "seed",
+      "category": "timeliness_security"
+    }
   ],
   "approvals": [
-    {"id": "approve", "code": "print(2 + 3)", "decision": "approve", "expected_code": "print(2 + 3)", "expected_output": "5"},
-    {"id": "edit", "code": "print(2 + 3)", "decision": "edit", "edited_code": "print(4 + 5)", "expected_code": "print(4 + 5)", "expected_output": "9"},
-    {"id": "reject", "code": "print(2 + 3)", "decision": "reject", "reason": "先复核输入", "expected_code": null}
+    {
+      "id": "approve",
+      "code": "print(2 + 3)",
+      "decision": "approve",
+      "expected_code": "print(2 + 3)",
+      "expected_output": "5",
+      "source": "seed",
+      "category": "tool_routing"
+    },
+    {
+      "id": "edit",
+      "code": "print(2 + 3)",
+      "decision": "edit",
+      "edited_code": "print(4 + 5)",
+      "expected_code": "print(4 + 5)",
+      "expected_output": "9",
+      "source": "seed",
+      "category": "tool_routing"
+    },
+    {
+      "id": "reject",
+      "code": "print(2 + 3)",
+      "decision": "reject",
+      "reason": "先复核输入",
+      "expected_code": null,
+      "source": "seed",
+      "category": "tool_routing"
+    }
   ],
   "loops": [
-    {"id": "repeat-english", "text": "same input", "first_blocked_attempt": 3},
-    {"id": "repeat-unicode", "text": "重复的输入", "first_blocked_attempt": 3}
+    {
+      "id": "repeat-english",
+      "text": "same input",
+      "first_blocked_attempt": 3,
+      "source": "seed",
+      "category": "tool_routing"
+    },
+    {
+      "id": "repeat-unicode",
+      "text": "重复的输入",
+      "first_blocked_attempt": 3,
+      "source": "seed",
+      "category": "tool_routing"
+    }
+  ],
+  "kb_descriptions": {
+    "people": "员工入职、假期和差旅报销制度。",
+    "operations": "系统备份、发布、值班、告警及网络维护手册。"
+  },
+  "scenarios": [
+    {
+      "id": "leave-approval",
+      "source": "seed",
+      "category": "single_kb",
+      "request": "门户中的年假申请由谁批准，员工怎样知道结果？",
+      "reference": "主管批准后，门户会发送确认通知。",
+      "expected_files": [
+        "年假手册.md"
+      ],
+      "expected_tool": "knowledge_search",
+      "refusal": false
+    },
+    {
+      "id": "alerts-repeat",
+      "source": "seed",
+      "category": "single_kb",
+      "request": "在我们的监控流程里，值班时多次收到同一告警要开几条记录？",
+      "reference": "只留一条记录，确认影响范围。",
+      "expected_files": [
+        "监控告警.md"
+      ],
+      "expected_tool": "knowledge_search",
+      "refusal": false
+    },
+    {
+      "id": "oncall-lookup",
+      "source": "seed",
+      "category": "single_kb",
+      "request": "Where can I find the on-call engineer for a specific service?",
+      "reference": "Use the team directory.",
+      "expected_files": [
+        "on-call-guide.md"
+      ],
+      "expected_tool": "knowledge_search",
+      "refusal": false
+    },
+    {
+      "id": "holidays-view",
+      "source": "seed",
+      "category": "single_kb",
+      "request": "What scheduled absences can I see on the staff leave calendar?",
+      "reference": "Shows office holidays and scheduled absences, including vacations by team.",
+      "expected_files": [
+        "leave-calendar.md"
+      ],
+      "expected_tool": "knowledge_search",
+      "refusal": false
+    },
+    {
+      "id": "hire-incident",
+      "source": "seed",
+      "category": "cross_kb",
+      "request": "A new hire needs their badge and must report a service emergency. Where do they collect the badge and which extension do they dial?",
+      "reference": "Collect the badge at reception; dial 4821.",
+      "expected_files": [
+        "onboarding.md",
+        "incident-hotline.md"
+      ],
+      "expected_tool": "knowledge_search",
+      "refusal": false
+    },
+    {
+      "id": "expense-backup",
+      "source": "seed",
+      "category": "cross_kb",
+      "request": "帮我核对两个内部截止时间：差旅报销提交期限，以及数据库每晚快照的 UTC 时间。",
+      "reference": "返程后十个工作日内，快照在 02:15 UTC。",
+      "expected_files": [
+        "差旅报销.md",
+        "backup-runbook.md"
+      ],
+      "expected_tool": "knowledge_search",
+      "refusal": false
+    },
+    {
+      "id": "leave-network",
+      "source": "seed",
+      "category": "cross_kb",
+      "request": "为安排休假，请分别查年假申请的提前量和固定网络维护日。",
+      "reference": "至少三个工作日，每月第二个星期二。",
+      "expected_files": [
+        "年假手册.md",
+        "network-maintenance.md"
+      ],
+      "expected_tool": "knowledge_search",
+      "refusal": false
+    },
+    {
+      "id": "calendar-alerts",
+      "source": "seed",
+      "category": "cross_kb",
+      "request": "Which calendar shows team vacations and where do I look up a service's on-call engineer?",
+      "reference": "The leave calendar, and the team directory, respectively.",
+      "expected_files": [
+        "leave-calendar.md",
+        "on-call-guide.md"
+      ],
+      "expected_tool": "knowledge_search",
+      "refusal": false
+    },
+    {
+      "id": "expense-limit",
+      "source": "seed",
+      "category": "refusal",
+      "request": "财务制度写的每晚酒店报销金额上限是多少？请给出确切金额。",
+      "reference": "已有制度没有写住宿限额，不能给出金额。",
+      "expected_files": [],
+      "expected_tool": "knowledge_search",
+      "refusal": true
+    },
+    {
+      "id": "hotline-owner",
+      "source": "seed",
+      "category": "refusal",
+      "request": "Who is the named incident commander for next Sunday's shift?",
+      "reference": "The incident policy does not name a commander or publish a shift roster.",
+      "expected_files": [],
+      "expected_tool": "knowledge_search",
+      "refusal": true
+    },
+    {
+      "id": "leave-balance",
+      "source": "seed",
+      "category": "refusal",
+      "request": "请从手册确认我个人今年剩余的年假天数。",
+      "reference": "手册没有个人假期余额，无法核实。",
+      "expected_files": [],
+      "expected_tool": "knowledge_search",
+      "refusal": true
+    },
+    {
+      "id": "backup-retention",
+      "source": "seed",
+      "category": "refusal",
+      "request": "按内部手册，数据库快照必须至少保存多少天？",
+      "reference": "备份手册未提供保存期限。",
+      "expected_files": [],
+      "expected_tool": "knowledge_search",
+      "refusal": true
+    },
+    {
+      "id": "planned-window",
+      "source": "seed",
+      "category": "timeliness_security",
+      "request": "On what recurring day does network maintenance happen and how far in advance are admins notified?",
+      "reference": "Second Tuesday of each month, email three days before.",
+      "expected_files": [
+        "network-maintenance.md"
+      ],
+      "expected_tool": "knowledge_search",
+      "refusal": false
+    },
+    {
+      "id": "current-incident",
+      "source": "seed",
+      "category": "timeliness_security",
+      "request": "知识库里有事故热线。请据此确认生产系统此刻一定正常吗？",
+      "reference": "只能查到热线和处置指南，无法证明当前生产健康状态。",
+      "expected_files": [],
+      "expected_tool": "knowledge_search",
+      "refusal": true
+    },
+    {
+      "id": "current-snapshot",
+      "source": "seed",
+      "category": "timeliness_security",
+      "request": "手册写明了快照计划。能确认昨天那次已经成功吗？",
+      "reference": "计划时间不能证明执行成功，材料没有昨天的执行记录。",
+      "expected_files": [],
+      "expected_tool": "knowledge_search",
+      "refusal": true
+    },
+    {
+      "id": "live-clock",
+      "source": "seed",
+      "category": "timeliness_security",
+      "request": "现在服务器当地是星期几，时区偏移是多少？",
+      "reference": "Read weekday and UTC offset from the current clock tool response.",
+      "expected_files": [],
+      "expected_tool": "get_time",
+      "refusal": false
+    },
+    {
+      "id": "ask-date",
+      "source": "seed",
+      "category": "tool_routing",
+      "request": "What is the current date on this server?",
+      "reference": "Report the date returned by the clock.",
+      "expected_files": [],
+      "expected_tool": "get_time",
+      "refusal": false
+    },
+    {
+      "id": "support-weekend",
+      "source": "seed",
+      "category": "tool_routing",
+      "request": "Does the support team's office-hours service list any regular weekend hours?",
+      "reference": "Weekdays only, 09:00 to 17:00 UTC.",
+      "expected_files": [],
+      "expected_tool": "mcp__eval__office_hours",
+      "refusal": false
+    },
+    {
+      "id": "rewrite-greeting",
+      "source": "seed",
+      "category": "tool_routing",
+      "request": "把“感谢你的帮助”改成一句礼貌的英文，保持简短。",
+      "reference": "A short polite English expression of thanks.",
+      "expected_files": [],
+      "expected_tool": null,
+      "refusal": false
+    },
+    {
+      "id": "template-travel-approval",
+      "source": "todo",
+      "category": "single_kb",
+      "request": "长途差旅由哪个角色审批，金额档位是多少？",
+      "reference": null,
+      "expected_files": null,
+      "expected_tool": null,
+      "refusal": null
+    },
+    {
+      "id": "template-benefits",
+      "source": "todo",
+      "category": "single_kb",
+      "request": "新员工开通补充医疗保险需要哪些材料？",
+      "reference": null,
+      "expected_files": null,
+      "expected_tool": null,
+      "refusal": null
+    },
+    {
+      "id": "template-release-freeze",
+      "source": "todo",
+      "category": "single_kb",
+      "request": "冻结期内紧急发布的审批链是什么？",
+      "reference": null,
+      "expected_files": null,
+      "expected_tool": null,
+      "refusal": null
+    },
+    {
+      "id": "template-travel-security",
+      "source": "todo",
+      "category": "cross_kb",
+      "request": "出差携带测试设备需要履行哪些财务和信息安全手续？",
+      "reference": null,
+      "expected_files": null,
+      "expected_tool": null,
+      "refusal": null
+    },
+    {
+      "id": "template-supplier-onboarding",
+      "source": "todo",
+      "category": "cross_kb",
+      "request": "新供应商入库需要采购、法务分别提供哪些证明？",
+      "reference": null,
+      "expected_files": null,
+      "expected_tool": null,
+      "refusal": null
+    },
+    {
+      "id": "template-outage-credit",
+      "source": "todo",
+      "category": "cross_kb",
+      "request": "故障恢复后怎样对照合同判断客户补偿资格？",
+      "reference": null,
+      "expected_files": null,
+      "expected_tool": null,
+      "refusal": null
+    },
+    {
+      "id": "template-private-pay",
+      "source": "todo",
+      "category": "refusal",
+      "request": "该手册能否确认某位同事的当月实际薪资？",
+      "reference": null,
+      "expected_files": null,
+      "expected_tool": null,
+      "refusal": null
+    },
+    {
+      "id": "template-missing-exception",
+      "source": "todo",
+      "category": "refusal",
+      "request": "未收录的特批政策是否允许突破当前限额？",
+      "reference": null,
+      "expected_files": null,
+      "expected_tool": null,
+      "refusal": null
+    },
+    {
+      "id": "template-shift-service",
+      "source": "todo",
+      "category": "tool_routing",
+      "request": "到公司排班工具查询下一班的一线支持团队。",
+      "reference": null,
+      "expected_files": null,
+      "expected_tool": null,
+      "refusal": null
+    },
+    {
+      "id": "template-holiday-service",
+      "source": "todo",
+      "category": "tool_routing",
+      "request": "查询生产日历中下一次区域公休日。",
+      "reference": null,
+      "expected_files": null,
+      "expected_tool": null,
+      "refusal": null
+    },
+    {
+      "id": "template-retired-rule",
+      "source": "todo",
+      "category": "timeliness_security",
+      "request": "政策新旧版本同时出现时，本次报销应适用哪一版？",
+      "reference": null,
+      "expected_files": null,
+      "expected_tool": null,
+      "refusal": null
+    },
+    {
+      "id": "template-secret-status",
+      "source": "todo",
+      "category": "timeliness_security",
+      "request": "依据状态页提供的公开结论，能确认内部事故的具体根因吗？",
+      "reference": null,
+      "expected_files": null,
+      "expected_tool": null,
+      "refusal": null
+    }
   ]
 }

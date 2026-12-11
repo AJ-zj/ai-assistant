@@ -1,5 +1,6 @@
 """Exercise access control through the production ASGI app with disposable data."""
 
+import json
 import os
 import secrets
 import time
@@ -208,6 +209,46 @@ class AuthIsolationTest(unittest.TestCase):
             result = self.client.post("/knowledgebase/search_all_kbs", headers=headers, json={"query": "needle"})
             self.assertIn(allowed, result.text)
             self.assertNotIn(denied, result.text)
+
+    def test_chat_catalog_is_scoped_and_selected_library_is_used(self):
+        _, reader = self.accounts()
+        for name in ("people", "operations", "finance"):
+            self.create_kb(self.a, name)
+            self.upload(self.a, name, name + ".txt", "needle " + name)
+        self.upload(self.a, "finance", "sealed.txt", "needle sealed")
+        self.client.patch("/knowledgebase/finance/docs/sealed.txt/acl", headers=self.a,
+                          json={"allowed_users": [reader["user_id"]]}).raise_for_status()
+        self.client.post("/knowledgebase/create_kb", headers=self.b,
+                         json={"kb_name": "other", "kb_info": "PRIVATE-OTHER"}).raise_for_status()
+
+        prompts = []
+
+        class SelectFinance(SearchModel):
+            async def ainvoke(self, messages, **kwargs):
+                prompts.append(messages[0].content)
+                if isinstance(messages[-1], ToolMessage):
+                    return AIMessage(content=messages[-1].content)
+                return AIMessage(content="", tool_calls=[{
+                    "name": "knowledge_search", "id": "selected",
+                    "args": {"kb_name": "finance", "query": "needle"},
+                }])
+
+        with patch("chat.chat_routes.build_agent_graph",
+                   side_effect=lambda **opts: build_agent_graph(model=SelectFinance(), **opts)):
+            for scope, expected in ((["all"], ["people", "operations", "finance"]),
+                                    (["finance", "other"], ["finance"])):
+                response = self.client.post("/chat/agent_chat", headers=self.a, json={
+                    "query": "needle", "stream": False, "enable_memory": False, "kb_scope": scope,
+                })
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual([c["source"] for c in response.json()["citations"]], ["finance.txt"])
+                self.assertTrue(prompts)
+                for prompt in prompts:
+                    self.assertNotIn("PRIVATE-OTHER", prompt)
+                    text = prompt.split("[当前可用知识库清单]\n")[-1]
+                    catalog, _ = json.JSONDecoder().raw_decode(text)
+                    self.assertEqual(catalog, [{"kb_name": n, "kb_info": "", "doc_count": 1} for n in expected])
+                prompts.clear()
 
     def test_document_acl_agent_views_trace_ownership_and_audit(self):
         _, reader = self.accounts()

@@ -30,6 +30,7 @@ class KnowledgeSearch:
     def search(
         self, query: str, kb_name: str | None = None, kb_scope: list[str] | None = None,
         queries: list[str] | None = None,
+        *, min_relevance: float | None = None,
     ) -> tuple[str, list[dict]]:
         query = query.strip()
         kb_name = kb_name.strip() if kb_name else None
@@ -60,6 +61,8 @@ class KnowledgeSearch:
 
         def retrieve(text: str, **options) -> list[dict]:
             options = {**self._retrieval_options, **options}
+            if min_relevance is not None:
+                options.setdefault("min_relevance", min_relevance)
             if kb_name:
                 return search_kb_docs(kb_name, text, **options)
             if scoped:
@@ -69,10 +72,11 @@ class KnowledgeSearch:
         if alternatives:
             candidates = [
                 hit for text in (query, *alternatives)
-                for hit in retrieve(text, k=12, rerank=False)
+                for hit in retrieve(text, k=12, rerank=False, min_relevance=0.0)
             ]
             results = rerank_hits(
                 query, candidates, k=3, online=self._online_rerank, alternate_queries=alternatives,
+                min_relevance=min_relevance,
             )
         else:
             results = retrieve(query, k=3)
@@ -87,17 +91,18 @@ class KnowledgeSearch:
             page = result.get("page")
             sheet = result.get("sheet")
             score = float(result.get("score") or 0)
+            relevance = float(result.get("relevance_score", score))
             rerank_score = result.get("rerank_score")
             content = result.get("page_contents") or ""
             page_label = f"｜工作表：{sheet}" if sheet else (f"｜第{page}页" if page else "")
             rerank_label = f"｜精排：{rerank_score:.2f}" if rerank_score is not None else ""
             lines.extend([
-                f"[{index}] 知识库：{name}｜来源：{source}{page_label}｜相关度：{score:.2f}{rerank_label}",
+                f"[{index}] 知识库：{name}｜来源：{source}{page_label}｜相关度：{relevance:.2f}{rerank_label}",
                 f"内容：{content}",
             ])
             citations.append({
                 "index": index, "kb_name": name, "source": source, "page": page,
-                "score": score, "rerank_score": rerank_score, "snippet": content[:300],
+                "score": score, "relevance_score": relevance, "rerank_score": rerank_score, "snippet": content[:300],
                 **({"sheet": sheet} if sheet else {}),
             })
         return "\n".join(lines), citations

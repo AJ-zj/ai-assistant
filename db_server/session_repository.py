@@ -4,6 +4,7 @@ import json
 from uuid import uuid4
 
 from auth.security import owner_id
+from config.kb_scope import normalize_kb_scope
 from .audit_repository import record
 from .base import TIMESTAMP, connect_db
 from .ownership import check_owner
@@ -17,15 +18,14 @@ def _json(value) -> str:
 
 
 def _scope(kb_scope: list[str] | None) -> str:
-    names = list(dict.fromkeys(kb_scope or ["all"]))
-    return _json(["all"] if "all" in names else names)
+    return _json(normalize_kb_scope(kb_scope))
 
 
 def _session(row) -> dict | None:
     if row is None:
         return None
     session = dict(row)
-    session["kb_scope"] = json.loads(session["kb_scope"])
+    session["kb_scope"] = normalize_kb_scope(json.loads(session["kb_scope"]))
     return session
 
 

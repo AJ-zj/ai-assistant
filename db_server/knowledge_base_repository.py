@@ -3,7 +3,8 @@ import json
 from sqlite3 import Connection
 
 from auth.security import owner_id
-from .base import TIMESTAMP
+from config.kb_scope import NO_KB_SCOPE, normalize_kb_scope
+from .base import TIMESTAMP, connect_db
 
 
 # Malformed historical ACLs deny access. Bind the viewer ID separately from the owner.
@@ -41,6 +42,17 @@ def list_kb_from_db(session: Connection) -> list[dict]:
     return [dict(row) for row in session.execute(
         f"{_KB_STATS} GROUP BY kb.id ORDER BY kb.id", (owner_id(), owner_id())
     )]
+
+
+def kb_catalog_for_scope(scope: list[str]) -> list[dict]:
+    names = normalize_kb_scope(scope)
+    if names == [NO_KB_SCOPE]:
+        return []
+    with connect_db() as db:
+        return [
+            {field: kb[field] for field in ("kb_name", "kb_info", "doc_count")}
+            for kb in list_kb_from_db(db) if names == ["all"] or kb["kb_name"] in names
+        ]
 
 
 def get_kb_from_db(session: Connection, kb_name: str) -> dict | None:

@@ -123,6 +123,9 @@ class AgentLoopTest(unittest.TestCase):
 
             async def astream(self, messages):
                 bound_tool_names.append(self.bound_tools)
+                self_prompt = messages[0].content
+                if "[当前可用知识库清单]" in self_prompt or "禁止检索私有知识库" not in self_prompt:
+                    raise AssertionError(self_prompt)
                 async for reply in super().astream(messages):
                     yield reply
 
@@ -135,6 +138,24 @@ class AgentLoopTest(unittest.TestCase):
         self.assertEqual(executed_queries, [])
         self.assertEqual(result["messages"][-2].status, "error")
         self.assertEqual(result["messages"][-1].content, "通用回答")
+
+    def test_empty_scoped_catalog_and_disabled_scope(self):
+        for scope in (["missing"], ["__none__", "all"]):
+            with self.subTest(scope=scope):
+                model = ScriptedModel([AIMessage(content="好")])
+                graph = build_agent_graph(model, make_tools())
+                asyncio.run(graph.ainvoke({
+                    "messages": [HumanMessage(content="测试")], "kb_scope": scope,
+                    "kb_catalog": [{"kb_name": "hidden", "kb_info": "private", "doc_count": 2}],
+                }))
+                prompt = model.seen_messages[0][0].content
+                self.assertNotIn("hidden", prompt)
+                if "__none__" in scope:
+                    self.assertNotIn("[当前可用知识库清单]", prompt)
+                    self.assertIn("禁止检索私有知识库", prompt)
+                else:
+                    self.assertIn("[当前可用知识库清单]", prompt)
+                    self.assertIn("当前没有可用的私有知识库", prompt)
 
     def test_evidence_is_numbered_across_tool_calls(self):
         def evidence(text: str):

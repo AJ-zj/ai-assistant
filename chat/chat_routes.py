@@ -37,6 +37,7 @@ from agent.telemetry import span, start_turn
 from config import setting
 from config.prompt import AGENT_SYSTEM_PROMPT
 from db_server import session_repository as sessions
+from db_server.knowledge_base_repository import kb_catalog_for_scope
 from knowledgebase_server.loader.load import data_loader
 from utils.http_origin import require_same_origin
 from utils.upload_validation import parse_upload_form, validate_upload
@@ -317,6 +318,7 @@ async def _turn_events(session: dict, turn: dict, graph_input, result: dict):
     memory = MemoryManager() if turn.get("enable_memory", False) else None
 
     try:
+        config["configurable"]["kb_catalog"] = await run_in_threadpool(kb_catalog_for_scope, session["kb_scope"])
         yield {"type": "session", "session_id": session_id, "title": session["title"]}
         yield _status_event("thinking", "正在处理问题")
         with trace.activate(), _langsmith_scope():

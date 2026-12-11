@@ -7,7 +7,9 @@ import re
 import sqlite3
 import unicodedata
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
+from contextvars import copy_context
 from pathlib import Path
 from typing import Literal
 
@@ -19,7 +21,7 @@ from langchain_openai import OpenAIEmbeddings
 from auth.security import current_identity, owner_id
 from db_server import base
 from db_server.knowledge_base_repository import READABLE_DOCUMENT
-from config.setting import DEFAULT_BASE_URL, KB_DIR, TIME_OUT, get_env
+from config.setting import DEFAULT_BASE_URL, KB_DIR, TIME_OUT, get_env, relevance_threshold
 from .loader.load import safe_filename, validate_path_component
 from .reranker import chunk_key, rerank_hits
 
@@ -515,7 +517,7 @@ def _chunk_result(kb_name: str, row: sqlite3.Row) -> dict:
 
 def _search(
     names: list[str], query: str, k: int, mode: SearchMode, embeddings: Embeddings | None,
-    *, kb_dir: str | Path | None = None, unique: bool = False,
+    *, kb_dir: str | Path | None = None, unique: bool = False, min_relevance: float | None = None,
 ) -> list[tuple[dict, sqlite3.Row]]:
     if mode not in ("hybrid", "vector", "bm25"):
         raise ValueError("检索模式必须是 hybrid、vector 或 bm25")
@@ -528,13 +530,25 @@ def _search(
     enforce_acl = kb_dir is None and current_identity() is not None
     if mode != "bm25" and any(_has_embeddings(path, name if enforce_acl else None) for name, path in indexes):
         vector = _query_vector(query, embeddings)
-    rows = []
-    vectors = {}
-    for name, path in indexes:
-        indexed_rows, indexed_vectors = _read_search_rows(
+
+    def read_index(name: str, path: Path):
+        return _read_search_rows(
             path, vector, max_vector_hits=k if mode == "vector" else None, unique=unique,
             scope=name if enforce_acl else None,
         )
+
+    if len(indexes) > 1:
+        with ThreadPoolExecutor(max_workers=min(4, len(indexes))) as pool:
+            # ACL predicates bind owner_id() in the worker. Each concurrent
+            # invocation needs its own Context, including the request identity.
+            pending = [pool.submit(copy_context().run, read_index, name, path) for name, path in indexes]
+            batches = [task.result() for task in pending]
+    else:
+        batches = [read_index(name, path) for name, path in indexes]
+
+    rows = []
+    vectors = {}
+    for (name, _), (indexed_rows, indexed_vectors) in zip(indexes, batches):
         vectors.update(
             (i, indexed_vectors[row["id"]])
             for i, row in enumerate(indexed_rows, start=len(rows)) if row["id"] in indexed_vectors
@@ -553,13 +567,30 @@ def _search(
 
     results = []
     seen = set()
+    query_terms = set(tokenize(query))
+    cosine_floor = 0.5
+    if len(vectors) > 1 and len(vectors) == len(rows):
+        # Broadly similar scores across the visible corpus are weak evidence.
+        # Estimate the background only with a full ranking, never a top-k sample.
+        cosine_floor = max(cosine_floor, float(np.quantile(list(vectors.values()), 0.25)))
     for i in _rank(scores):
         name, row = rows[i]
+        # BM25 and RRF are ranking scores. Use query-term coverage (including
+        # stems and CJK bigrams) and above-background cosine similarity as
+        # independent [0, 1] evidence for the relevance gate.
+        coverage = 0.0
+        if i in lexical:
+            coverage = len(query_terms.intersection(json.loads(row["term_frequency"]))) / len(query_terms)
+        vector_evidence = max(0.0, vectors.get(i, 0.0) - cosine_floor) / max(0.05, 1.0 - cosine_floor)
+        relevance = max(coverage, vector_evidence)
+        if min_relevance is not None and relevance < min_relevance:
+            continue
         hit = {
             **_chunk_result(name, row),
             "score": scores[i],
             "vector_score": vectors.get(i),
             "bm25_score": lexical.get(i, 0.0),
+            "relevance_score": relevance,
         }
         if unique:
             key = chunk_key(hit)
@@ -591,24 +622,31 @@ def similarity_search(
 def _search_docs(
     names: list[str], query: str, k: int, mode: SearchMode, rerank: bool,
     *, embeddings: Embeddings | None, kb_dir: str | Path | None, online_rerank: bool,
+    min_relevance: float | None,
 ) -> list[dict]:
+    threshold = relevance_threshold(min_relevance)
     if k <= 0:
         return []
     candidate_count = max(20, k * 4) if rerank else k
     hits = [
-        hit for hit, _ in _search(names, query, candidate_count, mode, embeddings, kb_dir=kb_dir, unique=True)
+        hit for hit, _ in _search(
+            names, query, candidate_count, mode, embeddings, kb_dir=kb_dir, unique=True,
+            min_relevance=None if rerank else threshold,
+        )
     ]
     if rerank:
-        return rerank_hits(query, hits, k=k, online=online_rerank)
+        return rerank_hits(query, hits, k=k, online=online_rerank, min_relevance=threshold)
     return [{**hit, "rerank_score": None} for hit in hits]
 
 
 def search_kb_docs(
     kb_name: str, query: str, k: int = 3, mode: SearchMode = "hybrid", rerank: bool = True,
     *, embeddings: Embeddings | None = None, kb_dir: str | Path | None = None, online_rerank: bool = True,
+    min_relevance: float | None = None,
 ) -> list[dict]:
     return _search_docs(
         [kb_name], query, k, mode, rerank, embeddings=embeddings, kb_dir=kb_dir, online_rerank=online_rerank,
+        min_relevance=min_relevance,
     )
 
 
@@ -616,6 +654,7 @@ def search_all_kbs_docs(
     query: str, k: int = 2, mode: SearchMode = "hybrid", rerank: bool = True, *,
     kb_names: list[str] | None = None, embeddings: Embeddings | None = None,
     kb_dir: str | Path | None = None, online_rerank: bool = True,
+    min_relevance: float | None = None,
 ) -> list[dict]:
     if kb_names is None:
         root = safe_child_path(KB_DIR if kb_dir is None else kb_dir, owner_id())
@@ -626,6 +665,7 @@ def search_all_kbs_docs(
     return _search_docs(
         list(dict.fromkeys(kb_names)), query, k, mode, rerank,
         embeddings=embeddings, kb_dir=kb_dir, online_rerank=online_rerank,
+        min_relevance=min_relevance,
     )
 
 

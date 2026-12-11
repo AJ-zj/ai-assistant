@@ -35,6 +35,14 @@ WORKSPACE_MEMORY_PATH = get_env("WORKSPACE_MEMORY_PATH") or DEFAULT_WORKSPACE_ME
 MEDIA_DIR = "./temp/medias"
 TIME_OUT = 60
 MAX_UPLOAD_FILE_BYTES = 50 * 1024 * 1024
+MIN_RELEVANCE_SCORE = 0.30
+
+
+def relevance_threshold(override: float | None = None) -> float:
+    threshold = float(get_env("MIN_RELEVANCE_SCORE") or MIN_RELEVANCE_SCORE) if override is None else override
+    if not 0.0 <= threshold <= 1.0:
+        raise ValueError("min_relevance 必须在 0 到 1 之间")
+    return threshold
 
 
 def mcp_enabled() -> bool:

@@ -8,7 +8,7 @@ from collections.abc import Sequence
 
 import httpx
 
-from config.setting import DEFAULT_BASE_URL, get_env
+from config.setting import DEFAULT_BASE_URL, get_env, relevance_threshold
 
 DEFAULT_RERANK_MODEL = "BAAI/bge-reranker-v2-m3"
 _CJK_RUN = re.compile(r"([\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U000323af]+)")
@@ -86,7 +86,7 @@ def _online_scores(api_key: str, query: str, documents: list[str]) -> list[float
         index, score = item["index"], item["relevance_score"]
         if (
             type(index) is not int or not 0 <= index < len(documents) or index in scores
-            or type(score) not in (int, float) or not math.isfinite(score)
+            or type(score) not in (int, float) or not 0 <= score <= 1
         ):
             raise ValueError("精排服务返回无效分数")
         scores[index] = float(score)
@@ -97,13 +97,16 @@ def _online_scores(api_key: str, query: str, documents: list[str]) -> list[float
 
 def rerank_hits(
     query: str, hits: Sequence[dict], *, k: int, online: bool = True,
-    alternate_queries: Sequence[str] = (),
+    alternate_queries: Sequence[str] = (), min_relevance: float | None = None,
 ) -> list[dict]:
+    threshold = relevance_threshold(min_relevance)
     if not hits or k <= 0:
         return []
     unique = {}
     for hit in hits:
-        unique.setdefault(chunk_key(hit), hit)
+        key = chunk_key(hit)
+        if key not in unique or hit.get("relevance_score", 0.0) > unique[key].get("relevance_score", 0.0):
+            unique[key] = hit
     candidates = list(unique.values())
     documents = [hit["page_contents"] for hit in candidates]
     queries = [query, *alternate_queries]
@@ -114,7 +117,17 @@ def rerank_hits(
             scores = _online_scores(api_key, "\n".join(queries), documents)
         except Exception as exc:
             _LOG.warning("在线精排不可用，使用离线精排（%s）", type(exc).__name__)
-    if scores is None:
+    local = scores is None
+    if local:
         scores = _offline_scores(queries, documents)
     ranked = sorted(zip(candidates, scores), key=lambda item: item[1], reverse=True)
-    return [{**hit, "rerank_score": score} for hit, score in ranked[:k]]
+    results = []
+    for hit, score in ranked:
+        # The local scorer is lexical. Keep strong semantic matches when it
+        # cannot compare languages. A successful provider score is authoritative.
+        relevance = max(score, hit.get("relevance_score", 0.0)) if local else score
+        if relevance >= threshold:
+            results.append({**hit, "rerank_score": score, "relevance_score": relevance})
+            if len(results) == k:
+                break
+    return results

@@ -1,5 +1,6 @@
 """LangGraph tool-calling loop and the public events it produces."""
 
+import asyncio
 import json
 import re
 from time import perf_counter
@@ -19,15 +20,17 @@ from agent.harness import (
     new_telemetry, resolve_approval, tool_policy,
 )
 from agent.telemetry import current_trace_id, span
+from auth.security import current_identity
 from config import setting
-
-
-NO_KB_SCOPE = ":none"
+from config.kb_scope import NO_KB_SCOPE, normalize_kb_scope
+from config.prompt import KB_SELECTION_PROMPT
+from db_server.knowledge_base_repository import kb_catalog_for_scope
 
 
 class AgentState(TypedDict):
     messages: list
     kb_scope: NotRequired[list[str]]
+    kb_catalog: NotRequired[list[dict]]
     approval_mode: NotRequired[ApprovalMode]
     context_budget_tokens: NotRequired[int]
     long_term_memories: NotRequired[list[dict]]
@@ -44,7 +47,7 @@ class AgentState(TypedDict):
 
 
 def _kb_scope(state: AgentState, config: RunnableConfig) -> list[str]:
-    return config.get("configurable", {}).get("kb_scope", state.get("kb_scope", [])) or ["all"]
+    return normalize_kb_scope(config.get("configurable", {}).get("kb_scope", state.get("kb_scope")))
 
 
 def _text(content) -> str:
@@ -151,8 +154,16 @@ def build_agent_graph(
             instructions += "\n重复工具调用已被阻止。根据已有信息直接回答，必要时说明缺少哪些依据。"
         if general_only:
             instructions += "\n当前会话仅使用通用对话与工具，禁止检索私有知识库。"
-        elif scope != ["all"]:
-            instructions += "\n当前允许检索的知识库：" + json.dumps(scope, ensure_ascii=False)
+        else:
+            catalog = config.get("configurable", {}).get("kb_catalog", state.get("kb_catalog"))
+            if catalog is None and current_identity() is not None:
+                catalog = await asyncio.to_thread(kb_catalog_for_scope, scope)
+            visible = [
+                {field: kb[field] for field in ("kb_name", "kb_info", "doc_count")}
+                for kb in catalog or [] if scope == ["all"] or kb["kb_name"] in scope
+            ]
+            instructions += "\n" + KB_SELECTION_PROMPT + "\n[当前可用知识库清单]\n"
+            instructions += json.dumps(visible, ensure_ascii=False) if visible else "当前没有可用的私有知识库"
         writer = get_stream_writer()
         memory_path = workspace_memory_path if workspace_memory_path is not None else setting.WORKSPACE_MEMORY_PATH
         memories = state.get("long_term_memories")

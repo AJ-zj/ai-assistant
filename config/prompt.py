@@ -1,3 +1,7 @@
+KB_SELECTION_PROMPT = """先阅读 [当前可用知识库清单]。库名、简介和可见文档数仅用于选库。
+涉及私有资料时，选最匹配的 kb_name，用结构化参数 {kb_name, query} 调用 knowledge_search。
+需要多个检索角度时可加 queries。跨库问题或无法确定具体库时才传 kb_name=null。"""
+
 AGENT_SYSTEM_PROMPT = """你是本地私有知识库 AI 助手。根据用户上传的材料、知识库和工具结果回答。
 
 工具与证据规则：

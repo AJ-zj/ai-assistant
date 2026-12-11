@@ -4,6 +4,7 @@ import os
 import sqlite3
 import struct
 import tempfile
+import threading
 import unittest
 from contextlib import closing
 from pathlib import Path
@@ -267,6 +268,84 @@ class VectorStoreTest(unittest.TestCase):
         results = vs.search_all_kbs_docs("中文", k=1, mode="bm25", kb_names=["公开库"])
         self.assertEqual([r["kb_name"] for r in results], ["公开库"])
         self.assertEqual(len(vs.search_all_kbs_docs("中文", k=1, mode="bm25")), 1)
+
+    def test_concurrent_workers_keep_identity_and_filter_documents_before_ranking(self):
+        from app_server import app
+        from tests.auth_fixture import isolated_client
+
+        with isolated_client(app, self.root) as client, patch.object(vs, "get_embedding", return_value=self.embedder):
+            # The bootstrap admin is intentionally user_id="default" for legacy
+            # ownership. Use an invited second tenant (random UUID) so a lost
+            # ContextVar in the workers cannot be confused with a real identity.
+            code = client.post("/api/auth/invites")
+            code.raise_for_status()
+            invited = client.post("/api/auth/register", json={
+                "username": "second-tenant", "password": "second-tenant-pass",
+                "invite_code": code.json()["code"],
+            })
+            invited.raise_for_status()
+            second_user_id = invited.json()["user"]["user_id"]
+            self.assertNotEqual(second_user_id, "default")
+            client.headers["Authorization"] = "Bearer " + invited.json()["access_token"]
+
+            for name in ("alpha", "beta"):
+                client.post("/knowledgebase/create_kb", json={"kb_name": name}).raise_for_status()
+                for filename, text, acl in (
+                    ("allowed.txt", "needle visible", "[]"), ("restricted.txt", "needle restricted", '["other-user"]'),
+                ):
+                    upload = client.post("/knowledgebase/upload_docs", files={"files": (filename, text, "text/plain")},
+                                         data={"kb_name": name, "allowed_users_json": acl})
+                    self.assertEqual(upload.json()["success"], 1, upload.text)
+
+            rendezvous = threading.Barrier(2)
+            read = vs._read_search_rows
+            owners, identities = [], []
+
+            def concurrent_read(*args, **kwargs):
+                owners.append(vs.owner_id())
+                identities.append(vs.current_identity())
+                rendezvous.wait(timeout=10)
+                return read(*args, **kwargs)
+
+            def search(limit):
+                result = client.post("/knowledgebase/search_all_kbs", json={"query": "needle", "top_k": limit})
+                result.raise_for_status()
+                return result.json()["results"]
+
+            with patch.object(vs, "_read_search_rows", side_effect=concurrent_read):
+                hits = search(10)
+            self.assertEqual(len(owners), 2)
+            self.assertEqual(owners, [second_user_id, second_user_id])
+            self.assertNotEqual(second_user_id, "default")
+            self.assertTrue(all(identity is not None for identity in identities))
+            self.assertEqual([identity.user_id for identity in identities], [second_user_id, second_user_id])
+            self.assertEqual([(hit["kb_name"], hit["sources"]) for hit in hits],
+                             [("alpha", "allowed.txt"), ("beta", "allowed.txt")])
+            self.assertEqual(len(search(1)), 1)
+
+    def test_document_relevance_filters_background_and_can_be_overridden(self):
+        docs = [Document(page_content="千川 指南", metadata={"source": "guide.txt"})]
+        vs.add_documents("notes", docs, embeddings=self.embedder)
+        for rerank in (False, True):
+            options = dict(embeddings=self.embedder, rerank=rerank, online_rerank=False)
+            with self.subTest(rerank=rerank):
+                self.assertEqual(vs.search_kb_docs("notes", "photosynthesis", **options), [])
+                self.assertEqual(vs.search_all_kbs_docs("photosynthesis", **options), [])
+                hits = vs.search_kb_docs("notes", "千川", min_relevance=0.9, **options)
+                self.assertEqual(hits[0]["sources"], "guide.txt")
+                self.assertLess(hits[0]["score"], 0.04)  # RRF is only used for ranking.
+        with patch.dict(os.environ, {"MIN_RELEVANCE_SCORE": "0.9"}):
+            self.assertEqual(vs.search_kb_docs("notes", "指南 zebra", mode="bm25", rerank=False), [])
+            hits = vs.search_kb_docs("notes", "指南 zebra", mode="bm25", rerank=False, min_relevance=0.5)
+            self.assertEqual(hits[0]["sources"], "guide.txt")
+
+    def test_uniform_vector_similarity_without_lexical_support_is_background(self):
+        # This embedder maps all three strings to exactly the same vector.
+        docs = [Document(page_content=topic, metadata={"source": f"{topic}.txt"}) for topic in ("travel", "payroll")]
+        vs.add_documents("flat", docs, embeddings=self.embedder)
+        for rerank in (True, False):
+            hits = vs.search_kb_docs("flat", "photosynthesis", embeddings=self.embedder, rerank=rerank)
+            self.assertEqual(hits, [])
 
     def test_pdf_and_markdown_loading_and_chunking(self):
         pdf = self.root / "guide.pdf"

@@ -2,7 +2,7 @@ import {renderMarkdown, safeLink} from './markdown.js';
 import {memoryCategoryLabel, retentionLabel} from './memory.js';
 
 const ALL_SCOPE = ['all'];
-const GENERAL_SCOPE = ':none';
+const GENERAL_SCOPE = '__none__';
 const ATTACHMENT_PATTERN = /\.(pdf|txt|md|csv|docx|xlsx|xls|png|jpe?g|webp)$/iu;
 const MAX_FILE_BYTES = 50 * 1024 * 1024;
 const MAX_FILES = 20;

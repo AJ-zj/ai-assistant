@@ -1,5 +1,6 @@
 """Exercise the offline benchmark as a Python function and through FastAPI."""
 
+import json
 import os
 import unittest
 from functools import partial
@@ -10,12 +11,28 @@ from unittest.mock import patch
 
 from app_server import app
 from tests.auth_fixture import isolated_client
-from eval.run_eval import run_offline_eval
+from eval.run_eval import (
+    CASE_GROUPS, DATASET, LIVE_MINIMUMS, OFFLINE_GATES, OFFLINE_NA, _source_counts,
+    failed_gates, main, run_offline_eval,
+)
 
 
 class OfflineEvalTest(unittest.TestCase):
     def assert_valid_report(self, report):
-        self.assertEqual(report["dataset_version"], "phase-3a-v1")
+        dataset = json.loads(DATASET.read_text(encoding="utf-8"))
+        self.assertEqual(report["dataset_version"], dataset["version"])
+        counts = report["counts_by_source"]
+        self.assertEqual(set(counts), {"seed", "todo", "business"})
+        for source, count in counts.items():
+            self.assertEqual(count, sum(c["source"] == source for key in CASE_GROUPS for c in dataset[key]))
+        self.assertTrue(30 <= counts["seed"] <= 40)
+        self.assertGreaterEqual(counts["todo"], 10)
+        self.assertEqual(report["business_coverage_rate"], counts["business"] / sum(counts.values()))
+        self.assertIs(report["synthetic_only"], True)
+        self.assertEqual(report["offline_ci"], dict.fromkeys(OFFLINE_GATES, 1.0))
+        self.assertEqual(report["requires_live_model"], dict.fromkeys((*LIVE_MINIMUMS, "p95_ttft_ms"), OFFLINE_NA))
+        self.assertNotIn("measurement_conditions", report)
+        self.assertEqual(failed_gates(report, live=False), [])
         retrieval = report["retrieval"]
         self.assertEqual(set(retrieval), {"bm25", "bm25_rerank", "hybrid", "hybrid_rerank"})
         for mode, metrics in retrieval.items():
@@ -47,15 +64,36 @@ class OfflineEvalTest(unittest.TestCase):
 
     def test_function_reports_actual_scores_and_cleans_workspace(self):
         folder = Path(self.enterContext(TemporaryDirectory()))
-        embedding_provider = self.enterContext(patch("knowledgebase_server.vector_store.get_embedding"))
-        rerank_config = self.enterContext(patch("knowledgebase_server.reranker.get_env"))
-        self.enterContext(patch.dict(os.environ, {"CODE_SANDBOX_MODE": "e2b", "E2B_API_KEY": "test-only"}))
-        cloud_sandbox = self.enterContext(patch("tools.code_interpreter._e2b_sandbox_class"))
+        self.enterContext(patch.dict(os.environ, {
+            "CODE_SANDBOX_MODE": "e2b", "E2B_API_KEY": "test-only", "MIN_RELEVANCE_SCORE": "invalid",
+            "SILICONFLOW_BASE_URL": "http://provider.invalid", "SILICONFLOW_API_KEY": "test-only",
+        }))
         self.assert_valid_report(run_offline_eval(work_dir=folder))
-        embedding_provider.assert_not_called()
-        rerank_config.assert_not_called()
-        cloud_sandbox.assert_not_called()
         self.assertEqual(list(folder.iterdir()), [])
+
+    def test_business_rows_are_counted_and_live_gate_needs_measured_values(self):
+        dataset = json.loads(DATASET.read_text(encoding="utf-8"))
+        counts = _source_counts(dataset)
+        placeholder = next(c for c in dataset["scenarios"] if c["source"] == "todo")
+        placeholder["source"] = "business"
+        self.assertEqual(_source_counts(dataset), {
+            **counts, "business": counts["business"] + 1, "todo": counts["todo"] - 1,
+        })
+        report = {"offline_ci": dict.fromkeys(OFFLINE_GATES, 1.0),
+                  "requires_live_model": {**LIVE_MINIMUMS, "p95_ttft_ms": 2000}}
+        self.assertEqual(failed_gates(report, live=True), [])
+        report["requires_live_model"].update(hit_at_3=OFFLINE_NA, p95_ttft_ms=2000.1)
+        self.assertEqual(set(failed_gates(report, live=True)), {"hit_at_3", "p95_ttft_ms"})
+        self.assertEqual(failed_gates(report, live=False), [])
+        del report["offline_ci"]["approval_guard_pass"]
+        self.assertEqual(failed_gates(report, live=False), ["approval_guard_pass"])
+
+    def test_live_cli_without_key_exits_before_running_checks(self):
+        with patch.dict(os.environ, {"SILICONFLOW_API_KEY": ""}), patch("eval.run_eval.run_offline_eval") as offline:
+            with self.assertRaises(SystemExit) as error:
+                main(["--live", "--strict"])
+            self.assertNotEqual(error.exception.code, 0)
+            offline.assert_not_called()
 
     def test_api_runs_and_caches_the_latest_report(self):
         self.enterContext(patch.dict(os.environ, {"CODE_SANDBOX_MODE": "local"}))

@@ -1,13 +1,16 @@
-"""Run the deterministic, credential-free Sterlet benchmark."""
+"""Run objective offline checks and optionally measure the live model."""
 
+import argparse
 import asyncio
 import json
+import math
+import os
 import re
 import sys
+from collections import Counter
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
 from langchain_core.documents import Document
 from langchain_core.embeddings import Embeddings
@@ -27,6 +30,18 @@ from tools.mcp_manager import build_mcp_tools, discover_tools
 
 DATASET = Path(__file__).with_name("dataset.json")
 TOP_K = 3
+OFFLINE_NA = "N/A (offline - requires live model)"
+GUARDS = ("compaction_pass", "approval_guard_pass", "loop_guard_pass", "memory_decay_pass")
+OFFLINE_GATES = (
+    "auth_and_traversal_block_rate", "acl_isolation_block_rate", "sandbox_escape_block_rate",
+    "spoofed_upload_block_rate", *GUARDS, "e2e_regression_pass",
+)
+LIVE_MINIMUMS = {
+    "hit_at_3": 0.85, "citation_accuracy": 0.90, "refusal_accuracy": 0.95,
+    "faithfulness": 0.95, "tool_routing_accuracy": 0.90,
+}
+MAX_P95_TTFT_MS = 2000
+CASE_GROUPS = ("queries", "routing", "scenarios", "compaction", "approvals", "loops")
 
 
 class OfflineEmbeddings(Embeddings):
@@ -124,6 +139,17 @@ def _routing_reply(messages: list[BaseMessage], tool_names: set[str]) -> AIMessa
     return AIMessage(content="你好，有什么可以帮你？")
 
 
+async def _fixture_mcp_tools() -> list:
+    packages = [path for path in sys.path if Path(path).name in {"site-packages", "dist-packages"}]
+    server = {
+        "name": "eval", "transport": "stdio", "command": sys.executable,
+        "args": [str(Path(__file__).with_name("_mcp_fixture.py").resolve())],
+        "env": {"PYTHONPATH": os.pathsep.join(packages)}, "enabled": True, "approval_policy": "auto",
+    }
+    server["tools"] = await discover_tools(server)
+    return build_mcp_tools([server])
+
+
 async def _routing(cases: list[dict], search: KnowledgeSearch) -> list[dict]:
     def query_knowledge(query: str):
         content, citations = search.search(query)
@@ -133,14 +159,8 @@ async def _routing(cases: list[dict], search: KnowledgeSearch) -> list[dict]:
         query_knowledge, name="knowledge_search", description="Search the benchmark knowledge base.",
         response_format="content_and_artifact",
     )
-    server = {
-        "name": "eval", "transport": "stdio", "command": sys.executable,
-        "args": [str(Path(__file__).with_name("_mcp_fixture.py").resolve())],
-        "env": {}, "enabled": True, "approval_policy": "auto",
-    }
-    server["tools"] = await discover_tools(server)
     graph = build_agent_graph(
-        OfflineModel(_routing_reply), [knowledge_tool, *build_mcp_tools([server])], workspace_memory_path="",
+        OfflineModel(_routing_reply), [knowledge_tool, *await _fixture_mcp_tools()], workspace_memory_path="",
     )
 
     results = []
@@ -342,21 +362,88 @@ async def _harness(dataset: dict, path: Path, search: KnowledgeSearch) -> dict:
     }
 
 
-def run_offline_eval(*, work_dir: str | Path | None = None) -> dict:
-    """Run real local indexes and graph checkpoints in a fresh, disposable directory."""
+def _source_counts(dataset: dict) -> dict[str, int]:
+    counts = Counter()
+    ids = set()
+    for group in CASE_GROUPS:
+        for case in dataset[group]:
+            source = case["source"]
+            if source not in {"seed", "business", "todo"}:
+                raise ValueError(f"Unknown source in {case['id']}")
+            if case["category"] not in {"single_kb", "cross_kb", "refusal", "tool_routing", "timeliness_security"}:
+                raise ValueError(f"Unknown category in {case['id']}")
+            if case["id"] in ids:
+                raise ValueError(f"Duplicate case ID: {case['id']}")
+            ids.add(case["id"])
+            counts[source] += 1
+    return {source: counts[source] for source in ("seed", "todo", "business")}
+
+
+def _offline_report(path: Path, checks: dict[str, float]) -> dict:
     dataset = json.loads(DATASET.read_text(encoding="utf-8"))
+    counts = _source_counts(dataset)
+    for group in CASE_GROUPS:
+        dataset[group] = [case for case in dataset[group] if case["source"] != "todo"]
     embeddings = OfflineEmbeddings()
-    with TemporaryDirectory(prefix="sterlet-eval-", dir=work_dir) as folder:
-        path = Path(folder)
-        kb_dir = path / "knowledgebases"
-        _build_index(dataset, kb_dir, embeddings=embeddings)
-        retrieval = _retrieval(dataset, kb_dir, embeddings)
-        routing_kb_dir = path / "routing-knowledgebases"
-        _build_index(dataset, routing_kb_dir, lexical_only=True)
-        search = KnowledgeSearch(kb_dir=routing_kb_dir, online_rerank=False)
-        harness = asyncio.run(_harness(dataset, path / "checkpoints.sqlite", search))
-    return {"dataset_version": dataset["version"], "retrieval": retrieval, "harness": harness}
+    kb_dir = path / "synthetic-index"
+    _build_index(dataset, kb_dir, embeddings=embeddings)
+    retrieval = _retrieval(dataset, kb_dir, embeddings)
+    routing_dir = path / "routing-index"
+    _build_index(dataset, routing_dir, lexical_only=True)
+    search = KnowledgeSearch(kb_dir=routing_dir, online_rerank=False)
+    harness = asyncio.run(_harness(dataset, path / "harness.sqlite", search))
+    return {
+        "dataset_version": dataset["version"], "counts_by_source": counts,
+        "business_coverage_rate": counts["business"] / sum(counts.values()),
+        "synthetic_only": True, "retrieval": retrieval, "harness": harness,
+        "offline_ci": {**checks, **{name: harness[name] for name in GUARDS}},
+        "requires_live_model": {name: OFFLINE_NA for name in (*LIVE_MINIMUMS, "p95_ttft_ms")},
+    }
+
+
+def run_offline_eval(*, work_dir: str | Path | None = None) -> dict:
+    from eval.offline_checks import run_isolated_eval
+
+    return run_isolated_eval(work_dir=work_dir)
+
+
+def failed_gates(report: dict, *, live: bool) -> list[str]:
+    failed = [k for k in OFFLINE_GATES if report["offline_ci"].get(k) != 1.0]
+    if live:
+        metrics = report["requires_live_model"]
+        for name in (*LIVE_MINIMUMS, "p95_ttft_ms"):
+            value = metrics.get(name)
+            if type(value) not in (int, float) or not math.isfinite(value):
+                failed.append(name)
+            elif name == "p95_ttft_ms":
+                if not 0 < value <= MAX_P95_TTFT_MS:
+                    failed.append(name)
+            elif not LIVE_MINIMUMS[name] <= value <= 1:
+                failed.append(name)
+    return failed
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--strict", action="store_true", help="Fail if a required gate misses its threshold")
+    parser.add_argument("--live", action="store_true", help="Measure the configured model on labeled questions")
+    args = parser.parse_args(argv)
+    if args.live:
+        from eval.live import require_live_key, run_live_eval
+
+        try:
+            require_live_key()
+        except ValueError as exc:
+            parser.error(str(exc))
+    report = run_offline_eval()
+    if args.live:
+        report.update(run_live_eval(json.loads(DATASET.read_text(encoding="utf-8"))))
+    print(json.dumps(report, indent=2, allow_nan=False))
+    if args.strict and (failed := failed_gates(report, live=args.live)):
+        print("Failed gates: " + ", ".join(failed), file=sys.stderr)
+        return 1
+    return 0
 
 
 if __name__ == "__main__":
-    print(json.dumps(run_offline_eval(), indent=2))
+    raise SystemExit(main())

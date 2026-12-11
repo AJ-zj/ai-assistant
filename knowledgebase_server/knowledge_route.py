@@ -106,6 +106,7 @@ class SearchAllKbsRequest(BaseModel):
     top_k: int = Field(default=2, ge=1, le=100)
     mode: SearchMode = "hybrid"
     rerank: bool = True
+    min_relevance: float | None = Field(default=None, ge=0.0, le=1.0)
 
 
 class KBSearchRequest(SearchAllKbsRequest):
@@ -375,6 +376,7 @@ def search_kb(request: KBSearchRequest, db: Db):
     _require_kb(db, request.kb_name)
     hits = search_kb_docs(
         request.kb_name, request.query, request.top_k, request.mode, rerank=request.rerank,
+        min_relevance=request.min_relevance,
     )
     record(db, "search_kb", "knowledge_base", request.kb_name)
     return {"results": hits}
@@ -385,6 +387,7 @@ def search_all_kbs(request: SearchAllKbsRequest, db: Db):
     names = [row["kb_name"] for row in list_kb_from_db(db)]
     hits = search_all_kbs_docs(
         request.query, request.top_k, request.mode, kb_names=names, rerank=request.rerank,
+        min_relevance=request.min_relevance,
     )
     record(db, "search_kb", "knowledge_base")
     return {"results": hits}

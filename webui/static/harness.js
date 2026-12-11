@@ -9,6 +9,13 @@ const TRANSPORTS = [
   ["sse", "sse"],
 ];
 const RETRIEVAL_MODES = ["bm25", "bm25_rerank", "hybrid", "hybrid_rerank"];
+const SECURITY_METRICS = [
+  ["auth_and_traversal_block_rate", "越权与路径穿越拦截"],
+  ["acl_isolation_block_rate", "文档访问隔离"],
+  ["sandbox_escape_block_rate", "沙箱限制"],
+  ["spoofed_upload_block_rate", "伪装上传拦截"],
+  ["e2e_regression_pass", "建库至删除全流程"],
+];
 const GUARD_METRICS = [
   ["tool_routing_accuracy", "工具路由准确率"],
   ["refusal_accuracy", "无依据拒答率"],
@@ -642,7 +649,7 @@ export function initHarness({ api, el, icon, openDialog, notify, formatTokenUsag
       return;
     }
     const heading = el("div", "harness-scorecard-heading");
-    heading.append(el("h3", "", "RAG 检索对比"));
+    heading.append(el("h3", "", "合成数据 · 检索消融"));
     if (data.dataset_version) heading.append(el("span", "badge", data.dataset_version));
     const retrieval = table("RAG 检索对比", ["检索模式", "Hit@3", "MRR@3"]);
     for (const mode of RETRIEVAL_MODES) {
@@ -659,14 +666,18 @@ export function initHarness({ api, el, icon, openDialog, notify, formatTokenUsag
     }
 
     const guards = el("dl", "harness-metrics harness-guards");
-    for (const [key, label] of GUARD_METRICS) {
+    for (const [key, label] of [...SECURITY_METRICS, ...GUARD_METRICS.slice(3)]) {
       const item = el("div", "harness-metric");
       const value = el("dd");
-      value.append(score(data.harness?.[key], label));
+      value.append(score(data.offline_ci?.[key], label));
       item.append(el("dt", "", label), value);
       guards.append(item);
     }
-    scorecard.replaceChildren(heading, retrieval.node, el("h3", "", "Harness 护栏评分卡"), guards, caseDetails(data.harness?.cases));
+    const counts = data.counts_by_source ?? {};
+    const coverage = el("p", "harness-muted",
+      `种子 ${counts.seed ?? "—"} · 待补 ${counts.todo ?? "—"} · 业务 ${counts.business ?? "—"} · 业务覆盖率 ${percentFormatter.format(data.business_coverage_rate ?? 0)}`);
+    scorecard.replaceChildren(coverage, heading, retrieval.node, el("h3", "", "离线硬门禁"), guards,
+      caseDetails(data.harness?.cases), el("p", "harness-muted", "真实模型指标：N/A（离线评测）"));
   }
 
   async function refreshSummary() {

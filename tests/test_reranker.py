@@ -59,6 +59,10 @@ class RerankerTest(unittest.TestCase):
             self.assertEqual(result[0]["rerank_score"], 0.9)
             self.assertEqual(post.call_args.kwargs["json"]["model"], "test-reranker")
             self.assertTrue(post.call_args.args[0].endswith("/rerank"))
+            strong_candidates = [{**hit, "relevance_score": 1.0} for hit in hits]
+            self.assertEqual(
+                reranker.rerank_hits("annual leave policy", strong_candidates, k=2, min_relevance=0.95), []
+            )
             post.return_value = httpx.Response(200, request=request, json={"results": []})
             with self.assertLogs(reranker.__name__, level="WARNING"):
                 result = reranker.rerank_hits("annual leave policy", hits, k=2)
@@ -104,3 +108,8 @@ class RerankerTest(unittest.TestCase):
                     response = client.post(f"/knowledgebase/{route}", json={**payload, "rerank": False})
                     self.assertEqual(response.status_code, 200, response.text)
                     self.assertIsNone(response.json()["results"][0]["rerank_score"])
+                    response = client.post(f"/knowledgebase/{route}", json={
+                        **payload, "query": "年假申请 zebra", "mode": "bm25", "rerank": False, "min_relevance": 1.0,
+                    })
+                    self.assertEqual(response.status_code, 200, response.text)
+                    self.assertEqual(response.json()["results"], [])

@@ -1,4 +1,4 @@
-"""Run and retrieve the latest offline benchmark."""
+"""Expose tenant-scoped offline CI and synthetic benchmark reports."""
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.concurrency import run_in_threadpool
