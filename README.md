@@ -11,7 +11,9 @@ python -m pip install -r requirements.txt
 python app_server.py
 ```
 
-打开 [http://127.0.0.1:6605/](http://127.0.0.1:6605/) 即可进入 Sterlet 工作台。页面资源由 FastAPI 提供。`GET /api` 检查服务是否响应，`GET /api/health` 检查数据库，`GET /api/status` 查看模型、通道配置、工具参数、知识库和 Harness 状态。
+打开 [http://127.0.0.1:6605/](http://127.0.0.1:6605/) 即可进入 Sterlet 工作台。页面资源由 FastAPI 提供。`GET /api` 检查服务是否响应，`GET /api/health` 检查数据库、目录、磁盘与向量扩展，`GET /api/status` 查看模型、通道配置、工具参数、知识库和 Harness 状态。
+
+一键容器部署使用 `docker compose up -d --build`，默认监听 8000 端口，见「容器与交付」一节。
 
 如需调用真实对话模型，复制 `.env.example` 为 `.env` 并配置 `SILICONFLOW_API_KEY`。默认模型为 `deepseek-ai/DeepSeek-V3`，可用 `CHAT_MODEL` 和 `SILICONFLOW_BASE_URL` 切换 OpenAI 兼容服务。需要自定义向量模型时，设置 `EMBEDDING_MODEL`。缺少密钥或向量服务不可用时，文档仍可入库并用 BM25 检索。
 
@@ -90,15 +92,37 @@ python app_server.py
 
 本地模式可用 NumPy 和 Pandas 分析内存数据，并用 Matplotlib 生成 PNG 图表。使用 E2B 云沙箱时，先安装 `e2b-code-interpreter`，再配置 `CODE_SANDBOX_MODE=e2b` 和 `E2B_API_KEY`。该模式会将待执行的代码发送到 E2B。
 
+## 结构化日志、限流与健康探针
+
+每次 HTTP 请求在 `sterlet.access` 记录一条 JSON 行，字段限定为 `timestamp`、`level`、`trace_id`、`user_id`、`method`、`path`、`status`、`latency_ms`。响应头 `X-Trace-Id` 与本地 `TRACE_RECORDER` 及 OpenTelemetry 的 `trace_id` 一致。日志先经过 P0-b 的 `SecretMaskingFilter`，不记录请求体、Authorization、Cookie 或 API Key。
+
+中间件执行顺序为 `CORSMiddleware` → `IdentityMiddleware` → 结构化日志 → 限流，因此 429/503 仍带 CORS 头，日志与限流都能读到已解析的用户身份。限流按认证后的 `user_id`（匿名按客户端 IP）使用滑动窗口，阈值由 `RATE_LIMIT_PER_MIN` 配置（默认 180 次/分钟），超限返回 `429` 与 `Retry-After`；`/api/health` 始终放行。
+
+`GET /api/health` 在 `checks` 中返回 `database`（`SELECT 1` 与只读检查）、`directories`（动态读取当前向量库、原件目录和数据库父目录，检查存在/可写）、`disk`（`MIN_FREE_DISK_MB`，默认 128）与 `sqlite_vec`（仅提示，扩展不可用时自动回退 NumPy）。数据库、目录或磁盘任一关键项失败返回 `503` 与 `status: "unavailable"`，并保留原有顶层 `status`/`database` 字段。响应不包含内部密钥或绝对路径。
+
+`POST /knowledgebase/{kb_name}/rebuild` 从 `data/<owner>/<kb_name>/` 的原件原子重建 `index.sqlite` 与 `vec0` 索引，保留各文档原有 `allowed_users_json` 和切片参数，失败整体回滚，并写入 `rebuild_kb` 审计记录。
+
+## 企业连接器
+
+- `POST /api/connectors/sync_dir` 接收 `root`（`CONNECTOR_SYNC_ROOTS` 白名单下的路径）、`kb_name`、`chunk_size`、`overlap`，按文件 SHA-256 增量跳过未修改文件，复用上传时的双重文件头校验与索引流程，并写入 `connector_sync` 审计。越界路径返回 400/403。
+- `POST /api/connectors/webhook/{platform}` 支持 `wecom`/`wechat`/`wechat_work` 与 `feishu`/`lark`。回调不依赖浏览器会话，而是校验平台的 Token、时间戳（±300 秒）与 `timestamp\nnonce\n平台\n + body` 的 HMAC-SHA256 签名（Base64），未配置密钥返回 401、验签失败返回 403。验签后在对应租户上下文中检索知识库，返回文本与编号来源引用。
+
+## 容器与交付
+
+`Dockerfile` 基于 Python slim 并以非 root（UID 10001）运行；`docker-compose.yml` 挂载 `./data`、`./knowledgebases`、`./db_server/data`，带 `/api/health` 健康检查与 30 秒优雅退出。首次运行需设置 `JWT_SECRET` 和 `CORS_ALLOW_ORIGINS`，并确保宿主机挂载目录可由 UID 10001 写入。
+
+在线热备份：`python scripts/backup_db.py create --output <目录>` 使用 `sqlite3.Connection.backup` 复制活动数据库并打包原件与索引；`python scripts/backup_db.py restore <归档> --target <目录>` 校验归档路径并恢复到新目录后执行完整性检查；`verify` 子命令只检查格式。测试用临时目录验证恢复后数据一致。
+
 ## 离线验证
 
 ```powershell
 python -m pip install -r requirements-dev.txt
 python -m unittest discover -s tests -v
-python -m eval.run_eval
+python -m eval.run_eval --strict
+python scripts/e2e_playwright.py
 ```
 
-测试和评测使用临时目录、离线模型和固定向量，并启动本地 stdio MCP 测试进程。评测报告包含 BM25 与 Hybrid 在精排前后的 Hit@3、MRR@3，以及工具路由、拒答、上下文压缩、审批、循环守卫和记忆衰退结果。也可通过 `POST /api/eval/run` 运行，通过 `GET /api/eval/summary` 读取当前进程最近一次报告。
+`--strict` 是离线 CI 硬门禁：任一离线检查不达标即非零退出，需要真实模型的指标始终诚实标记为 `N/A (offline - requires live model)`。测试和评测使用临时目录、离线模型和固定向量，并启动本地 stdio MCP 测试进程。`scripts/e2e_playwright.py` 在空闲随机端口（从不占用 6605）启动隔离服务，使用真实浏览器覆盖登录 → 建库 → 上传 → 提问 → 点击引用 → 审计日志 → 删库，要求 0 `pageerror`、0 `console.error`。评测报告包含 BM25 与 Hybrid 在精排前后的 Hit@3、MRR@3，以及工具路由、拒答、上下文压缩、审批、循环守卫和记忆衰退结果。也可通过 `POST /api/eval/run` 运行，通过 `GET /api/eval/summary` 读取当前进程最近一次报告。
 
 ## 许可证
 

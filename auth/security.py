@@ -3,6 +3,7 @@
 import hashlib
 import hmac
 import secrets
+from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -43,6 +44,16 @@ def current_identity() -> Identity | None:
 def owner_id() -> str:
     identity = current_identity()
     return identity.user_id if identity else "default"
+
+
+@contextmanager
+def service_context(identity: Identity):
+    """Run a signed service callback inside a controlled tenant identity."""
+    token = _identity.set(identity)
+    try:
+        yield identity
+    finally:
+        _identity.reset(token)
 
 
 def digest(value: str) -> str:
@@ -129,12 +140,17 @@ class IdentityMiddleware:
         path = get_route_path(scope).rstrip("/")
         if path.partition("/")[2].partition("/")[0] not in {"api", "chat", "knowledgebase", "media"}:
             return await self.app(scope, receive, send)
-        public = path in {"/api", "/api/health", "/api/status", "/api/auth/login", "/api/auth/register"}
+        # External bot callbacks cannot present a browser session or satisfy the
+        # same-origin check; the route verifies the platform signature itself.
+        webhook = path.startswith("/api/connectors/webhook/")
+        public = path in {
+            "/api", "/api/health", "/api/status", "/api/auth/login", "/api/auth/register",
+        } or webhook
         try:
-            identity = await run_in_threadpool(authenticate, request)
+            identity = None if webhook else await run_in_threadpool(authenticate, request)
             if identity is None and not public:
                 raise unauthorized()
-            if request.method not in {"GET", "HEAD", "OPTIONS"}:
+            if request.method not in {"GET", "HEAD", "OPTIONS"} and not webhook:
                 require_same_origin(request)
         except HTTPException as exc:
             return await JSONResponse({"detail": exc.detail}, status_code=exc.status_code,

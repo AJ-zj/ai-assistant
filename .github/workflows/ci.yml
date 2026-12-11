@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt -r requirements-dev.txt
+          python -m playwright install --with-deps chromium
+
+      - name: Unit tests
+        run: python -m unittest discover -s tests -v
+
+      - name: Offline eval gates
+        run: python -m eval.run_eval --strict
+
+      - name: Browser end-to-end regression
+        run: python scripts/e2e_playwright.py
+
+      - name: Docker compose syntax
+        run: docker compose config

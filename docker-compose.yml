@@ -1,0 +1,40 @@
+services:
+  sterlet:
+    build: .
+    image: sterlet:local
+    user: "10001:10001"
+    ports:
+      - "${STERLET_PORT:-8000}:8000"
+    environment:
+      AUTH_REQUIRED: "true"
+      ALLOW_REGISTRATION: "${ALLOW_REGISTRATION:-false}"
+      JWT_SECRET: "${JWT_SECRET:-}"
+      JWT_EXPIRE_MINUTES: "${JWT_EXPIRE_MINUTES:-120}"
+      SILICONFLOW_API_KEY: "${SILICONFLOW_API_KEY:-}"
+      SILICONFLOW_BASE_URL: "${SILICONFLOW_BASE_URL:-https://api.siliconflow.cn/v1}"
+      CHAT_MODEL: "${CHAT_MODEL:-deepseek-ai/DeepSeek-V3}"
+      CORS_ALLOW_ORIGINS: "${CORS_ALLOW_ORIGINS:-http://127.0.0.1:8000,http://localhost:8000}"
+      RATE_LIMIT_PER_MIN: "${RATE_LIMIT_PER_MIN:-180}"
+      MIN_FREE_DISK_MB: "${MIN_FREE_DISK_MB:-128}"
+      CONNECTOR_SYNC_ROOTS: "${CONNECTOR_SYNC_ROOTS:-}"
+      WECOM_WEBHOOK_TOKEN: "${WECOM_WEBHOOK_TOKEN:-}"
+      WECOM_WEBHOOK_USER_ID: "${WECOM_WEBHOOK_USER_ID:-}"
+      FEISHU_WEBHOOK_TOKEN: "${FEISHU_WEBHOOK_TOKEN:-}"
+      FEISHU_WEBHOOK_USER_ID: "${FEISHU_WEBHOOK_USER_ID:-}"
+      CODE_SANDBOX_MODE: "${CODE_SANDBOX_MODE:-disabled}"
+    volumes:
+      - ./data:/app/data
+      - ./knowledgebases:/app/knowledgebases
+      - ./db_server/data:/app/db_server/data
+    restart: unless-stopped
+    stop_grace_period: 30s
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import sys,urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=4).status == 200 else 1)"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s

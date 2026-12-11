@@ -4,6 +4,7 @@ import hashlib
 import json
 import logging
 import os
+import shutil
 import sqlite3
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
@@ -28,7 +29,7 @@ from db_server.knowledge_base_repository import (
     set_document_acl,
     upsert_kb_document,
 )
-from utils.upload_validation import UploadRoute, validate_upload
+from utils.upload_validation import UploadRoute, validate_document, validate_upload
 from .loader.load import (
     SUPPORTED_EXTENSIONS,
     data_loader,
@@ -169,6 +170,59 @@ def delete_kb(kb_name: str, db: Db):
         record(db, "delete_kb", "knowledge_base", kb_name)
         db.commit()
     return {"message": f"知识库 {kb_name} 已删除"}
+
+
+@kb_router.post("/{kb_name}/rebuild")
+def rebuild_kb(kb_name: str, db: Db):
+    """Rebuild a whole index from the stored originals in one transaction.
+
+    Every document keeps its ``allowed_users_json`` and its original chunking
+    parameters; only chunk rows (and the derived vec0 table) are replaced.
+    """
+    _require_kb(db, kb_name)
+    directory = _files_path(kb_name)
+    documents = db.execute(
+        """SELECT filename, file_size, file_hash, chunk_size, overlap
+           FROM kb_documents WHERE owner_id=? AND kb_name=? ORDER BY filename""",
+        (current_owner(), kb_name),
+    ).fetchall()
+    staging_root = safe_child_path(FILE_STORAGE_DIR, current_owner())
+    staging_root.mkdir(parents=True, exist_ok=True)
+    rebuilt, missing = [], []
+    with _index_transaction(db, kb_name, 400):
+        for document in documents:
+            filename = document["filename"]
+            try:
+                destination = _file_destination(directory, filename)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail="文件名称冲突，无法重建索引") from exc
+            chunk_size, overlap = document["chunk_size"], document["overlap"]
+            if not destination.is_file() or destination.is_symlink():
+                replace_attached_source(db, filename, [])
+                upsert_kb_document(
+                    db, kb_name, filename, file_size=document["file_size"],
+                    file_hash=document["file_hash"], chunk_count=0,
+                    chunk_size=chunk_size, overlap=overlap,
+                )
+                missing.append(filename)
+                continue
+            content = destination.read_bytes()
+            validate_document(filename, content)
+            digest = hashlib.sha256(content).hexdigest()
+            with TemporaryDirectory(prefix=".rebuild-", dir=staging_root) as temporary:
+                staged = Path(temporary) / filename
+                staged.write_bytes(content)
+                rows = _parse_upload(staged, filename, chunk_size, overlap)
+            replace_attached_source(db, filename, rows)
+            # upsert deliberately does not touch allowed_users_json.
+            upsert_kb_document(
+                db, kb_name, filename, file_size=len(content), file_hash=digest,
+                chunk_count=len(rows), chunk_size=chunk_size, overlap=overlap,
+            )
+            rebuilt.append(filename)
+        record(db, "rebuild_kb", "knowledge_base", kb_name)
+        db.commit()
+    return {"rebuilt": rebuilt, "missing": missing, "document_count": len(rebuilt)}
 
 
 @kb_router.get("/list_kb")

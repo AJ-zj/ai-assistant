@@ -10,6 +10,7 @@ _AUDITED_ROUTES = {
     ("DELETE", "/knowledgebase/delete_kb"): ("delete_kb", "knowledge_base"),
     ("POST", "/knowledgebase/upload_docs"): ("upload_docs", "document"),
     ("POST", "/knowledgebase/delete_docs"): ("delete_docs", "document"),
+    ("POST", "/knowledgebase/{kb_name}/rebuild"): ("rebuild_kb", "knowledge_base"),
     ("POST", "/knowledgebase/search_kb"): ("search_kb", "knowledge_base"),
     ("POST", "/knowledgebase/search_all_kbs"): ("search_kb", "knowledge_base"),
     ("PATCH", "/knowledgebase/{kb_name}/docs/{filename}/acl"): ("acl_update", "document"),

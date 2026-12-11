@@ -1,10 +1,13 @@
 import logging
+import os
+import shutil
 import sqlite3
 from contextlib import asynccontextmanager
 from importlib.util import find_spec
 from pathlib import Path
 
-from utils.logging_config import configure_log_masking
+from utils.logging_config import RequestLoggingMiddleware, configure_log_masking
+from utils.rate_limit import RateLimitMiddleware, reset_rate_limiter
 
 # Protect import-time diagnostics as well as records emitted during requests.
 configure_log_masking()
@@ -24,9 +27,11 @@ from agent.vision import vision_status
 from auth.routes import audit_router, router as auth_router
 from auth.security import IdentityMiddleware, current_identity, owner_id
 from chat.chat_routes import chat_router
+from connectors.bot_webhook import router as bot_webhook_router
+from connectors.local_sync import router as local_sync_router
 from config.setting import (
-    MEDIA_DIR, allow_registration, auth_required, configure_langsmith, cors_allow_origins, get_runtime_status,
-    jwt_secret, langsmith_configured, mcp_enabled, tool_calling_warning,
+    MEDIA_DIR, allow_registration, auth_required, configure_langsmith, cors_allow_origins, get_env,
+    get_runtime_status, jwt_secret, langsmith_configured, mcp_enabled, tool_calling_warning,
 )
 from db_server.base import connect_db
 from db_server.knowledge_base_repository import list_kb_from_db
@@ -48,6 +53,8 @@ WEBUI_DIR = Path(__file__).resolve().parent / "webui" / "static"
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     configure_log_masking()
+    # A fresh process (or disposable test client) starts with empty windows.
+    reset_rate_limiter()
     if auth_required():
         jwt_secret()
     if warning := tool_calling_warning():
@@ -75,6 +82,11 @@ async def general_exception_handler(request: Request, exc: Exception):
     return JSONResponse(status_code=500, content={"code": 500, "msg": "服务器内部错误"})
 
 
+# Starlette runs the most recently added middleware first. The required order is
+# CORS (so 429/503 still carry CORS headers) -> Identity -> structured request log
+# -> rate limiter (so both can read the resolved user identity).
+app.add_middleware(RateLimitMiddleware)
+app.add_middleware(RequestLoggingMiddleware)
 app.add_middleware(IdentityMiddleware)
 app.add_middleware(
     CORSMiddleware,
@@ -90,6 +102,8 @@ app.include_router(eval_router)
 app.include_router(memory_router)
 app.include_router(auth_router)
 app.include_router(audit_router)
+app.include_router(local_sync_router)
+app.include_router(bot_webhook_router)
 
 
 @app.get("/media/{filename}", response_class=FileResponse)
@@ -134,14 +148,78 @@ async def api_root():
     return {"message": "AI知识库服务运行成功 ✅"}
 
 
-@app.get("/api/health")
-def health():
+def _database_health() -> dict:
     try:
         with connect_db() as db:
             db.execute("SELECT 1").fetchone()
+            read_only = db.execute("PRAGMA query_only").fetchone()[0]
     except (OSError, sqlite3.Error):
-        return JSONResponse(status_code=503, content={"status": "unavailable", "database": "error"})
-    return {"status": "ok", "database": "ok"}
+        return {"status": "error", "reason": "database unavailable"}
+    return {"status": "ok"} if not read_only else {"status": "error", "reason": "database is read-only"}
+
+
+def _directory_health(path: Path) -> dict:
+    """Report existence/writability with generic reasons, never absolute paths."""
+    try:
+        if path.exists():
+            if not path.is_dir() or not os.access(path, os.W_OK):
+                return {"status": "error", "reason": "directory not writable"}
+        else:
+            parent = path.parent
+            while not parent.exists() and parent != parent.parent:
+                parent = parent.parent
+            if not parent.is_dir() or not os.access(parent, os.W_OK):
+                return {"status": "error", "reason": "directory cannot be created"}
+        return {"status": "ok"}
+    except OSError:
+        return {"status": "error", "reason": "directory inaccessible"}
+
+
+def _disk_health(target: Path) -> dict:
+    try:
+        free_mb = shutil.disk_usage(target if target.is_dir() else Path.cwd()).free // (1024 * 1024)
+        try:
+            minimum = max(0, int(get_env("MIN_FREE_DISK_MB", "128") or 128))
+        except ValueError:
+            minimum = 128
+        return {
+            "status": "ok" if free_mb >= minimum else "error",
+            "free_mb": free_mb,
+            "min_free_mb": minimum,
+        }
+    except OSError:
+        return {"status": "error", "reason": "disk usage unavailable"}
+
+
+def _sqlite_vec_health() -> dict:
+    available = get_vector_backend_status()["backend"] == "sqlite-vec"
+    # The vector store falls back to NumPy, so this is informational, not fatal.
+    return {"status": "ok" if available else "degraded", "available": available}
+
+
+@app.get("/api/health")
+def health():
+    from db_server import base as db_base
+    from knowledgebase_server import knowledge_route, vector_store
+
+    database = _database_health()
+    directories = {
+        "knowledgebases": _directory_health(Path(vector_store.KB_DIR)),
+        "files": _directory_health(Path(knowledge_route.FILE_STORAGE_DIR)),
+        "database": _directory_health(Path(db_base.DB_PATH).parent),
+    }
+    disk = _disk_health(Path(db_base.DB_PATH).parent)
+    checks = {"database": database, "directories": directories, "disk": disk, "sqlite_vec": _sqlite_vec_health()}
+    ready = database["status"] == "ok" and disk["status"] == "ok" and all(
+        item["status"] == "ok" for item in directories.values()
+    )
+    if not ready:
+        return JSONResponse(status_code=503, content={
+            "status": "unavailable",
+            "database": database["status"],
+            "checks": checks,
+        })
+    return {"status": "ok", "database": "ok", "checks": checks}
 
 
 @app.get("/api/status")

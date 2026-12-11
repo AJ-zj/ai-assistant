@@ -136,6 +136,36 @@ def _valid_text(content: bytes) -> bool:
     return False
 
 
+def validate_document(filename: str, content: bytes) -> None:
+    """The same double check used on uploads: extension AND content signature.
+
+    Reused by local-file connectors and index rebuilds so a local path can never
+    bypass the checks applied to an HTTP upload.
+    """
+    suffix = Path(filename).suffix.lower()
+    if suffix not in SUPPORTED_EXTENSIONS:
+        raise HTTPException(400, "不支持的文件格式")
+    if suffix == ".pdf":
+        valid = content.startswith(b"%PDF-")
+    elif suffix in {".docx", ".xlsx"}:
+        valid = _valid_office(content, suffix)
+    elif suffix == ".xls":
+        valid = content.startswith(_OLE2)
+        # Raw BIFF workbooks can predate the OLE container.
+        if not valid and content[:2] in {b"\x09\x00", b"\x09\x02", b"\x09\x04", b"\x09\x08"}:
+            import xlrd
+
+            try:
+                with xlrd.open_workbook(file_contents=content, on_demand=True):
+                    valid = True
+            except Exception:
+                valid = False
+    else:
+        valid = _valid_text(content)
+    if not valid:
+        raise HTTPException(400, "文件内容与扩展名不符或文件结构损坏")
+
+
 def validate_upload(file: UploadFile, *, allow_images: bool = False) -> str:
     """Check a spooled part before parsing, indexing or sending it to a model."""
     try:
@@ -158,23 +188,5 @@ def validate_upload(file: UploadFile, *, allow_images: bool = False) -> str:
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
         return filename
-    if suffix == ".pdf":
-        valid = content.startswith(b"%PDF-")
-    elif suffix in {".docx", ".xlsx"}:
-        valid = _valid_office(content, suffix)
-    elif suffix == ".xls":
-        valid = content.startswith(_OLE2)
-        # Raw BIFF workbooks can predate the OLE container.
-        if not valid and content[:2] in {b"\x09\x00", b"\x09\x02", b"\x09\x04", b"\x09\x08"}:
-            import xlrd
-
-            try:
-                with xlrd.open_workbook(file_contents=content, on_demand=True):
-                    valid = True
-            except Exception:
-                valid = False
-    else:
-        valid = _valid_text(content)
-    if not valid:
-        raise HTTPException(400, "文件内容与扩展名不符或文件结构损坏")
+    validate_document(filename, content)
     return filename
