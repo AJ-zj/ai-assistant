@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import logging
 import re
 from time import perf_counter
 from typing import NotRequired, TypedDict
@@ -25,6 +26,8 @@ from config import setting
 from config.kb_scope import NO_KB_SCOPE, normalize_kb_scope
 from config.prompt import KB_SELECTION_PROMPT
 from db_server.knowledge_base_repository import kb_catalog_for_scope
+
+logger = logging.getLogger(__name__)
 
 
 class AgentState(TypedDict):
@@ -207,6 +210,11 @@ def build_agent_graph(
                 if not reply.tool_calls and (delta := _text(reply.content)):
                     writer({"type": "status", "stage": "answering", "message": "正在输出回答"})
                     writer({"type": "token", "delta": delta, "answer": delta})
+            if reply is None or (not _text(reply.content) and not reply.tool_calls):
+                logger.warning(
+                    "Empty streamed reply (model=%s, llm_calls=%s)",
+                    model_name, telemetry["llm_calls"],
+                )
             if reply is None:
                 reply = AIMessage(content="")
             usage = add_model_usage(telemetry, reply, compaction["after_tokens"])
@@ -214,6 +222,7 @@ def build_agent_graph(
                 llm_span.set_attribute("usage_source" if key == "source" else key, value)
         if guarded and reply.tool_calls:
             answer = "重复工具调用已停止，无法继续核实所需信息。"
+            writer({"type": "status", "stage": "answering", "message": "正在输出回答"})
             writer({"type": "token", "delta": answer, "answer": answer})
             reply = AIMessage(content=answer)
         if reply.tool_calls:

@@ -420,6 +420,8 @@ def failed_gates(report: dict, *, live: bool) -> list[str]:
                     failed.append(name)
             elif not LIVE_MINIMUMS[name] <= value <= 1:
                 failed.append(name)
+        if report.get("measurement_conditions", {}).get("error_count", 0) > 0:
+            failed.append("live_error_count")
     return failed
 
 

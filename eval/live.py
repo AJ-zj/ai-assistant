@@ -4,6 +4,7 @@ import asyncio
 import json
 import math
 import re
+import sys
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
@@ -138,6 +139,61 @@ async def _measure_case(graph, judge, catalog: list[dict], case: dict) -> dict:
     }
 
 
+MAX_LIVE_ATTEMPTS = 2
+
+_TRANSIENT_EXCEPTION_NAMES = frozenset({
+    "APIConnectionError", "APITimeoutError", "RateLimitError", "InternalServerError",
+    "APIStatusError", "ConnectTimeout", "ReadTimeout", "PoolTimeout",
+})
+
+
+def _is_transient(exc: Exception) -> bool:
+    """Recognize an empty provider stream or a transient network/provider failure."""
+    if isinstance(exc, RuntimeError) and "No streamed answer token" in str(exc):
+        return True
+    if isinstance(exc, (TimeoutError, ConnectionError)):
+        return True
+    return type(exc).__name__ in _TRANSIENT_EXCEPTION_NAMES
+
+
+def _error_row(case: dict, exc: Exception) -> dict:
+    """Record a failed case honestly: it still counts in every applicable denominator."""
+    scores = {"refusal_accuracy": False, "tool_routing_accuracy": False}
+    if case["expected_files"]:
+        scores.update(hit_at_3=False, citation_accuracy=False, faithfulness=False)
+    return {
+        "id": case["id"], "source": case["source"], "category": case["category"],
+        "status": "error", "error": f"{type(exc).__name__}: {exc}",
+        "ttft_ms": None, "answer": "", "citations": [], "tools": [], "scores": scores,
+    }
+
+
+async def _run_case_with_retry(graph, judge, catalog: list[dict], case: dict,
+                               index: int, total: int) -> dict:
+    """Measure one case, retrying a transient empty stream at most once."""
+    attempt = 0
+    while True:
+        attempt += 1
+        try:
+            row = await _measure_case(graph, judge, catalog, case)
+        except Exception as exc:
+            if _is_transient(exc) and attempt < MAX_LIVE_ATTEMPTS:
+                print(
+                    f"[eval-live] ({index}/{total}) {case['id']} retry "
+                    f"attempt={attempt} ({type(exc).__name__}: {exc})",
+                    file=sys.stderr,
+                )
+                continue
+            print(
+                f"[eval-live] ({index}/{total}) {case['id']} error "
+                f"({type(exc).__name__}: {exc})",
+                file=sys.stderr,
+            )
+            return _error_row(case, exc)
+        print(f"[eval-live] ({index}/{total}) {case['id']} ok", file=sys.stderr)
+        return {**row, "status": "ok"}
+
+
 def _summarize(rows: list[dict]) -> tuple[dict, dict]:
     scores, denominators = {}, {}
     for name in ("hit_at_3", "citation_accuracy", "refusal_accuracy", "faithfulness", "tool_routing_accuracy"):
@@ -146,9 +202,14 @@ def _summarize(rows: list[dict]) -> tuple[dict, dict]:
             raise ValueError(f"No eligible live cases for {name}")
         scores[name] = sum(observations) / len(observations)
         denominators[name] = len(observations)
-    latencies = sorted(row["ttft_ms"] for row in rows)
+    latencies = sorted(
+        row["ttft_ms"] for row in rows if type(row.get("ttft_ms")) in (int, float)
+    )
+    if not latencies:
+        raise ValueError("No live cases produced a TTFT measurement")
     scores["p95_ttft_ms"] = latencies[math.ceil(len(latencies) * 0.95) - 1]
     denominators["p95_ttft_ms"] = len(latencies)
+    scores["error_count"] = sum(row.get("status") == "error" for row in rows)
     return scores, denominators
 
 
@@ -177,13 +238,18 @@ async def _run(dataset: dict, root: Path, key: str) -> dict:
         base_url=setting.get_env("SILICONFLOW_BASE_URL") or setting.DEFAULT_BASE_URL,
     )
     measured_at = datetime.now(timezone.utc).isoformat()
-    rows = [await _measure_case(graph, judge, catalog, case) for case in cases]
+    rows = [
+        await _run_case_with_retry(graph, judge, catalog, case, position, len(cases))
+        for position, case in enumerate(cases, 1)
+    ]
     scores, denominators = _summarize(rows)
+    error_count = scores.pop("error_count", 0)
     return {
         "requires_live_model": scores,
         "measurement_conditions": {
             "model": runtime["model"], "base_url": runtime["base_url"], "concurrency": 1,
-            "sample_count": len(rows), "measured_at": measured_at, "judge_model": runtime["model"],
+            "sample_count": len(rows), "error_count": error_count,
+            "measured_at": measured_at, "judge_model": runtime["model"],
             "sample_count_by_source": dict(Counter(row["source"] for row in rows)),
             "metric_sample_counts": denominators,
             "ttft_definition": "Agent invocation to first retained answer text delta, nearest-rank p95, excludes judging.",

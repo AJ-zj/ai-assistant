@@ -2,10 +2,13 @@
 
 import json
 import unittest
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-from eval.live import Judgment, _cases, _measure_case, _score, _summarize, require_live_key
-from eval.run_eval import DATASET
+from eval.live import (
+    Judgment, _cases, _measure_case, _run_case_with_retry, _score, _summarize, require_live_key,
+)
+from eval.run_eval import DATASET, LIVE_MINIMUMS, OFFLINE_GATES, failed_gates
 
 
 class LiveRubricTests(unittest.TestCase):
@@ -60,6 +63,100 @@ class LiveRubricTests(unittest.TestCase):
         self.assertEqual(result["p95_ttft_ms"], 19)
         self.assertEqual(counts["faithfulness"], 19)
         self.assertEqual(counts["p95_ttft_ms"], 20)
+
+    def test_live_strict_blocks_when_error_count_is_positive(self):
+        report = {
+            "offline_ci": {name: 1.0 for name in OFFLINE_GATES},
+            "requires_live_model": {**{name: 1.0 for name in LIVE_MINIMUMS}, "p95_ttft_ms": 500},
+            "measurement_conditions": {"error_count": 1},
+        }
+        self.assertIn("live_error_count", failed_gates(report, live=True))
+        self.assertEqual(failed_gates(report, live=False), [])
+
+
+def _fake_judge() -> AsyncMock:
+    judge = AsyncMock()
+    judge.ainvoke.return_value = SimpleNamespace(content=json.dumps({
+        "refused": False, "faithful": True, "citations_supported": True,
+        "rationale": "fixture",
+    }))
+    return judge
+
+
+class _AnsweringGraph:
+    async def astream(self, *args, **kwargs):
+        yield {"type": "status", "stage": "answering", "message": "正在输出回答"}
+        yield {"type": "token", "delta": "答案"}
+
+
+def _case(case_id: str, files=()) -> dict:
+    return {
+        "id": case_id, "source": "scenarios", "category": "single_kb",
+        "request": "question", "reference": "reference", "refusal": False,
+        "expected_tool": "", "expected_files": list(files),
+    }
+
+
+class LiveRetryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_transient_empty_stream_succeeds_on_second_attempt(self):
+        case = _case("transient", files=["a.md"])
+        original = _measure_case
+        calls = 0
+
+        async def flaky_measure(graph, judge, catalog, current_case):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                raise RuntimeError(f"No streamed answer token for {current_case['id']}")
+            return await original(graph, judge, catalog, current_case)
+
+        with patch("eval.live._measure_case", flaky_measure):
+            row = await _run_case_with_retry(
+                _AnsweringGraph(), _fake_judge(), [], case, 1, 1
+            )
+
+        self.assertEqual(calls, 2)
+        self.assertEqual(row["status"], "ok")
+        self.assertNotIn("error", row)
+        self.assertIsInstance(row["ttft_ms"], float)
+        self.assertTrue(row["scores"]["refusal_accuracy"])
+        self.assertTrue(row["scores"]["tool_routing_accuracy"])
+        scores, _ = _summarize([row])
+        self.assertEqual(scores["error_count"], 0)
+        self.assertEqual(scores["refusal_accuracy"], 1.0)
+
+    async def test_two_empty_streams_are_recorded_as_honest_errors(self):
+        case = _case("dead", files=["a.md"])
+        with patch("eval.live._measure_case", new_callable=AsyncMock) as measure:
+            measure.side_effect = RuntimeError("No streamed answer token for dead")
+            row = await _run_case_with_retry(
+                _AnsweringGraph(), AsyncMock(), [], case, 1, 1
+            )
+
+        self.assertEqual(measure.await_count, 2)
+        self.assertEqual(row["status"], "error")
+        self.assertIn("RuntimeError", row["error"])
+        self.assertIn("No streamed answer token", row["error"])
+        self.assertIsNone(row["ttft_ms"])
+        for name in ("refusal_accuracy", "tool_routing_accuracy", "hit_at_3",
+                     "citation_accuracy", "faithfulness"):
+            self.assertIn(name, row["scores"], name)
+            self.assertFalse(row["scores"][name], name)
+
+        ok = {
+            "scores": {name: True for name in (
+                "refusal_accuracy", "tool_routing_accuracy", "hit_at_3",
+                "citation_accuracy", "faithfulness",
+            )},
+            "ttft_ms": 10.0, "status": "ok",
+        }
+        scores, counts = _summarize([row, ok])
+        self.assertEqual(scores["error_count"], 1)
+        self.assertEqual(counts["refusal_accuracy"], 2)
+        self.assertEqual(counts["hit_at_3"], 2)
+        self.assertEqual(scores["refusal_accuracy"], 0.5)
+        self.assertEqual(counts["p95_ttft_ms"], 1)
+        self.assertEqual(scores["p95_ttft_ms"], 10.0)
 
 
 class LiveStreamTests(unittest.IsolatedAsyncioTestCase):

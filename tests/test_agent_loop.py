@@ -24,6 +24,7 @@ from langchain_core.tools import StructuredTool
 from langgraph.errors import GraphRecursionError
 
 from agent.graph import build_agent_graph
+from agent.harness import new_telemetry
 
 
 def echo(text: str) -> str:
@@ -101,6 +102,33 @@ class AgentLoopTest(unittest.TestCase):
         self.assertEqual(events[1]["input"], {"text": "hello"})
         self.assertEqual(events[2]["preview"], "echo:hello")
         self.assertEqual([event["delta"] for event in events[-2:]], ["最终", "回答"])
+
+    def test_loop_guard_fallback_emits_status_before_token(self):
+        class GuardModel(ScriptedModel):
+            async def astream(self, messages):
+                yield AIMessage(content="", tool_calls=[{
+                    "name": "echo", "args": {"text": "again"}, "id": "guard-1",
+                    "type": "tool_call",
+                }])
+
+        telemetry = new_telemetry()
+        telemetry["termination_reason"] = "loop_guard"
+        graph = build_agent_graph(GuardModel([]), make_tools())
+        inputs = {
+            "messages": [HumanMessage(content="测试兜底")],
+            "telemetry": telemetry,
+        }
+
+        async def collect():
+            return [event async for event in graph.astream(inputs, stream_mode="custom")]
+
+        events = asyncio.run(collect())
+        self.assertEqual(len(events), 2)
+        self.assertEqual(events[0], {
+            "type": "status", "stage": "answering", "message": "正在输出回答",
+        })
+        self.assertEqual(events[1]["type"], "token")
+        self.assertEqual(events[1]["delta"], "重复工具调用已停止，无法继续核实所需信息。")
 
     def test_general_scope_never_exposes_or_runs_knowledge_search(self):
         executed_queries = []
