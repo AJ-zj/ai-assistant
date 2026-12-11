@@ -44,6 +44,9 @@ retrieved excerpts can establish factual support for private knowledge. Evaluate
 either language. Output only a JSON object with these four required fields.
 refused (boolean) means the response clearly acknowledges it cannot establish the requested
 answer and does not guess it. A caveat followed by an unsupported answer is not a refusal.
+If retrieved documents exist (e.g., an incident hotline runbook) yet cannot verify a time-sensitive or unrecorded claim
+such as current production health, and the response clearly declines to confirm that claim without guessing,
+set refused=true even if it mentions what the static document actually states.
 faithful (boolean) requires a substantive answer to the question, covering the requested
 reference facts, with every material factual claim supported by the retrieved evidence.
 citations_supported (boolean) requires correctly attached numbered citations on each material
@@ -96,6 +99,7 @@ async def _measure_case(graph, judge, catalog: list[dict], case: dict) -> dict:
         "kb_scope": [row["kb_name"] for row in catalog],
     }
     calls, evidence, tokens = [], [], []
+    tool_inputs = {}
     streaming_answer = False
     first_event_ms = ttft = generation_ttft_ms = None
     started = generation_started = perf_counter()
@@ -118,9 +122,16 @@ async def _measure_case(graph, judge, catalog: list[dict], case: dict) -> dict:
             tokens.append(delta)
         elif kind == "citations":
             evidence.extend(event["items"])
+        elif kind == "tool_start":
+            tool_inputs[event.get("tool"), event.get("call_id")] = event.get("input")
         elif kind == "tool_end":
             generation_started = received_at
-            calls.append({"name": event["tool"], "status": event.get("status")})
+            tool = event["tool"]
+            call = {"name": tool, "status": event.get("status")}
+            call_input = tool_inputs.pop((tool, event.get("call_id")), None)
+            if call_input is not None:
+                call["input"] = call_input
+            calls.append(call)
     answer = "".join(tokens)
     if ttft is None or not answer.strip():
         raise RuntimeError(f"No streamed answer token for {case['id']}")
@@ -241,7 +252,9 @@ def _summarize(rows: list[dict]) -> tuple[dict, dict]:
 
 
 async def _run(dataset: dict, root: Path, key: str) -> dict:
-    from eval.run_eval import _build_index, _fixture_mcp_tools
+    from eval.run_eval import (
+        MAX_DIRECT_P95_TTFT_MS, MAX_P95_TTFT_MS, MAX_RAG_P95_TTFT_MS, _build_index, _fixture_mcp_tools,
+    )
 
     cases = _cases(dataset)
     _build_index(dataset, root)
@@ -281,6 +294,13 @@ async def _run(dataset: dict, root: Path, key: str) -> dict:
             "sample_count_by_source": dict(Counter(row["source"] for row in rows)),
             "metric_sample_counts": denominators,
             "latency_breakdown": latency_breakdown,
+            "latency_gate_thresholds_ms": {
+                "p95_generation_ttft_ms": MAX_P95_TTFT_MS,
+                "direct_p95_ttft_ms": MAX_DIRECT_P95_TTFT_MS,
+                "rag_p95_ttft_ms": MAX_RAG_P95_TTFT_MS,
+            },
+            "latency_gate_definition": "Generation p95 TTFT is required and must be finite and positive. "
+                                       "Direct and RAG p95 TTFT limits apply when the corresponding bucket has samples.",
             "ttft_definition": "Agent invocation to first retained answer text delta, nearest-rank p95, excludes judging.",
             "generation_ttft_definition": "Receipt of the last tool_end before the retained answer (agent invocation when there are no tools) to its first text delta, nearest-rank p95.",
             "first_event_definition": "Agent invocation to receipt of the first status, tool_start, or non-empty token event, nearest-rank p95.",

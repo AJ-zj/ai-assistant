@@ -4,11 +4,11 @@ from typing import Annotated
 
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import StructuredTool, ToolException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from tools.code_interpreter import code_interpreter
 from tools.get_time import get_time
-from tools.knowledge_search import knowledge_search
+from tools.knowledge_search import knowledge_search, normalize_search_queries
 from tools.web_fetch import web_fetch_tool
 from tools.web_search import web_search
 
@@ -25,11 +25,18 @@ class CodeInterpreterInput(BaseModel):
 
 
 class KnowledgeSearchInput(BaseModel):
-    query: str = Field(min_length=1, max_length=2000, description="查询内容")
+    query: str | None = Field(default=None, max_length=2000, description="主查询词；若仅传 queries 时可省略")
     kb_name: str | None = Field(default=None, max_length=200, description="知识库名，可省略")
-    queries: list[Annotated[str, Field(min_length=1, max_length=2000)]] | None = Field(
+    queries: list[Annotated[str, Field(max_length=2000)]] | None = Field(
         default=None, max_length=8, description="可选的多角度子查询，检索后统一去重和精排",
     )
+
+    @model_validator(mode="after")
+    def normalize_queries(self):
+        self.query, self.queries = normalize_search_queries(self.query, self.queries)
+        if not self.query and not self.queries:
+            raise ValueError("query 和 queries 不能同时为空")
+        return self
 
 
 class GetTimeInput(BaseModel):
@@ -80,7 +87,7 @@ knowledge_search_tool = StructuredTool.from_function(
     description=(
         "检索会话范围内私有知识库的原文证据。凡涉及制度、流程、手册、值班、排班、账号、报销、假期、"
         "故障、告警、维护日或任何不确定的企业内部事实时，必须先调用本工具取得真实依据，"
-        "禁止凭知识库目录简介直接回答或编造引用编号。多主题问题可用 queries 传入多个检索角度，"
+        "禁止凭知识库目录简介直接回答或编造引用编号。多主题问题可仅用 queries 传入多个检索角度，"
         "跨库或不确定具体库时传 kb_name=null"
     ),
     args_schema=KnowledgeSearchInput, response_format="content_and_artifact",

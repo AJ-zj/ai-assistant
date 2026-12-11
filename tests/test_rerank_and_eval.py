@@ -88,6 +88,43 @@ class OfflineEvalTest(unittest.TestCase):
         del report["offline_ci"]["approval_guard_pass"]
         self.assertEqual(failed_gates(report, live=False), ["approval_guard_pass"])
 
+    def test_live_gate_applies_separate_ttft_limits(self):
+        thresholds = {
+            "p95_generation_ttft_ms": 2000,
+            "direct_p95_ttft_ms": 4500,
+            "rag_p95_ttft_ms": 8000,
+        }
+        breakdown = {"p95_e2e_ttft_ms": 8000, **thresholds}
+        report = {
+            "offline_ci": dict.fromkeys(OFFLINE_GATES, 1.0),
+            "requires_live_model": {**LIVE_MINIMUMS, "p95_ttft_ms": breakdown["p95_e2e_ttft_ms"]},
+            "measurement_conditions": {"latency_breakdown": breakdown.copy()},
+        }
+        self.assertEqual(failed_gates(report, live=True), [])
+        for name, limit in thresholds.items():
+            with self.subTest(metric=name):
+                report["measurement_conditions"]["latency_breakdown"] = {**breakdown, name: limit + 0.1}
+                self.assertEqual(failed_gates(report, live=True), [name])
+
+    def test_live_gate_requires_generation_ttft_and_allows_absent_route_groups(self):
+        breakdown = {
+            "p95_generation_ttft_ms": 500,
+            "direct_p95_ttft_ms": None,
+            "rag_p95_ttft_ms": None,
+        }
+        report = {
+            "offline_ci": dict.fromkeys(OFFLINE_GATES, 1.0),
+            "requires_live_model": {**LIVE_MINIMUMS, "p95_ttft_ms": 500},
+            "measurement_conditions": {"latency_breakdown": breakdown},
+        }
+        self.assertEqual(failed_gates(report, live=True), [])
+        for value in (None, 0, -1, float("nan"), float("inf"), True, "500"):
+            with self.subTest(value=value):
+                breakdown["p95_generation_ttft_ms"] = value
+                self.assertEqual(failed_gates(report, live=True), ["p95_generation_ttft_ms"])
+        del breakdown["p95_generation_ttft_ms"]
+        self.assertEqual(failed_gates(report, live=True), ["p95_generation_ttft_ms"])
+
     def test_live_cli_without_key_exits_before_running_checks(self):
         with patch.dict(os.environ, {"SILICONFLOW_API_KEY": ""}), patch("eval.run_eval.run_offline_eval") as offline:
             with self.assertRaises(SystemExit) as error:

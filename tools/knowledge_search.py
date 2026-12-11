@@ -23,6 +23,16 @@ from knowledgebase_server.vector_store import (
 _CROSS_KB_NAMES = frozenset({"null", "none", "all", "*"})
 
 
+def normalize_search_queries(
+    query: str | None, queries: list[str] | None,
+) -> tuple[str | None, list[str] | None]:
+    primary = (query or "").strip() or None
+    alternatives = [text for part in queries or [] if (text := part.strip())]
+    if primary is None and alternatives:
+        primary = alternatives.pop(0)
+    return primary, alternatives or None
+
+
 class KnowledgeSearch:
     def __init__(
         self, *, kb_dir: str | Path | None = None, embeddings: Embeddings | None = None,
@@ -39,14 +49,14 @@ class KnowledgeSearch:
         self._use_catalog = kb_dir is None
 
     def search(
-        self, query: str, kb_name: str | None = None, kb_scope: list[str] | None = None,
+        self, query: str | None = None, kb_name: str | None = None, kb_scope: list[str] | None = None,
         queries: list[str] | None = None,
         *, min_relevance: float | None = None,
     ) -> tuple[str, list[dict]]:
-        query = query.strip()
-        kb_name = (kb_name or "").strip() or None
+        query, queries = normalize_search_queries(query, queries)
         if not query:
             raise ValueError("查询内容不能为空")
+        kb_name = (kb_name or "").strip() or None
         scope = list(dict.fromkeys(kb_scope or []))
         if NO_KB_SCOPE in scope or ":none" in scope:
             raise ValueError("当前会话禁止检索私有知识库。")
@@ -82,8 +92,7 @@ class KnowledgeSearch:
         elif is_sentinel:
             kb_name = resolve_name(list_local_kb_names(kb_dir=self._retrieval_options.get("kb_dir")))
 
-        search_queries = list(dict.fromkeys([query, *(part.strip() for part in queries or [])]))
-        search_queries = [part for part in search_queries if part]
+        search_queries = list(dict.fromkeys([query, *(queries or [])]))
 
         def retrieve(text: str, **options) -> list[dict]:
             options = {**self._retrieval_options, **options}

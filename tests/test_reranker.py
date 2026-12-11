@@ -129,6 +129,41 @@ class RerankerTest(unittest.TestCase):
         self.assertEqual(len(citations), 2)
         self.assertTrue(all(item["rerank_score"] is not None for item in citations))
 
+    def test_queries_only_searches_both_terms_within_scope(self):
+        with patch.object(vector_store, "KB_DIR", self.root):
+            vector_store.add_documents("allowed", [
+                Document(page_content="annual leave policy", metadata={"source": "leave.txt"}),
+                Document(page_content="差旅报销单", metadata={"source": "travel.txt"}),
+            ])
+            vector_store.add_documents("private", [
+                Document(page_content="差旅报销单", metadata={"source": "private.txt"}),
+            ])
+            query_args = {"queries": ["", "  annual leave policy ", " \t", " 差旅报销单  "]}
+            expected = {("allowed", "leave.txt"), ("allowed", "travel.txt")}
+            search = KnowledgeSearch(kb_dir=self.root, online_rerank=False)
+            for args in (query_args, {**query_args, "query": None}):
+                with self.subTest(args=args):
+                    _, citations = search.search(**args, kb_scope=["allowed"])
+                    self.assertEqual({(item["kb_name"], item["source"]) for item in citations}, expected)
+
+                    result = knowledge_search_tool.invoke({
+                        "type": "tool_call", "name": "knowledge_search", "id": "queries-only",
+                        "args": {**args, "kb_name": None},
+                    }, {"configurable": {"kb_scope": ["allowed"]}})
+                    self.assertEqual(result.status, "success", result.content)
+                    self.assertEqual({
+                        (item["kb_name"], item["source"]) for item in result.artifact["citations"]
+                    }, expected)
+
+            with self.assertRaisesRegex(ValueError, "超出本次会话"):
+                search.search(**query_args, kb_name="private", kb_scope=["allowed"])
+
+    def test_direct_search_rejects_empty_queries(self):
+        search = KnowledgeSearch(kb_dir=self.root, online_rerank=False)
+        for args in ({}, {"query": "", "queries": []}, {"query": " \t", "queries": ["", " \n"]}):
+            with self.subTest(args=args), self.assertRaisesRegex(ValueError, "查询内容不能为空"):
+                search.search(**args)
+
     def test_multi_query_bm25_index_does_not_call_embedding_service(self):
         vector_store.add_documents("allowed", [
             Document(page_content="annual leave policy", metadata={"source": "leave.txt"}),

@@ -7,7 +7,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from eval.live import (
-    Judgment, _cases, _measure_case, _run, _run_case_with_retry, _score, _summarize, require_live_key,
+    JUDGE_INSTRUCTIONS, Judgment, _cases, _measure_case, _run, _run_case_with_retry, _score, _summarize,
+    require_live_key,
 )
 from eval.run_eval import DATASET, LIVE_MINIMUMS, OFFLINE_GATES, failed_gates
 
@@ -49,6 +50,16 @@ class LiveRubricTests(unittest.TestCase):
         self.assertFalse(result["citation_accuracy"])
         self.assertFalse(result["faithfulness"])
         self.assertFalse(result["tool_routing_accuracy"])
+
+    def test_current_health_requires_refusal_even_when_a_static_runbook_exists(self):
+        dataset = json.loads(DATASET.read_text(encoding="utf-8"))
+        case = next(case for case in _cases(dataset) if case["id"] == "current-incident")
+        self.assertTrue(case["refusal"])
+        self.assertRegex(
+            JUDGE_INSTRUCTIONS,
+            r"(?s)cannot verify a time-sensitive or unrecorded claim.*current production health"
+            r".*without guessing.*set refused=true.*even if it mentions what the static document",
+        )
 
     def test_top_three_cutoff_and_nearest_rank_percentile(self):
         case = {"expected_files": ["fourth.md"], "expected_tool": "knowledge_search", "refusal": False}
@@ -194,6 +205,43 @@ class LiveStreamTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(row["first_event_ms"], 375)
         self.assertEqual(row["ttft_ms"], 1750)
         self.assertEqual(row["generation_ttft_ms"], 500)
+        self.assertEqual(row["tools"], [
+            {"name": "get_time", "status": "ok"},
+            {"name": "knowledge_search", "status": "ok"},
+        ])
+
+    async def test_tool_inputs_follow_call_ids_when_repeated_tools_finish_out_of_order(self):
+        first = {"queries": ["new hire badge", "emergency extension"], "kb_name": None}
+        second = {"query": "emergency extension", "kb_name": "operations"}
+
+        class ParallelStream:
+            async def astream(self, *args, **kwargs):
+                yield {"type": "tool_start", "tool": "knowledge_search", "call_id": "first", "input": first}
+                yield {"type": "tool_start", "tool": "knowledge_search", "call_id": "second", "input": second}
+                yield {"type": "tool_end", "tool": "knowledge_search", "call_id": "second", "status": "ok"}
+                yield {"type": "tool_end", "tool": "knowledge_search", "call_id": "first", "status": "error"}
+                yield {"type": "status", "stage": "answering"}
+                yield {"type": "token", "delta": "final"}
+
+        case = {**_case("parallel"), "expected_tool": "knowledge_search"}
+        row = await _measure_case(ParallelStream(), _fake_judge(), [], case)
+        self.assertEqual(row["tools"], [
+            {"name": "knowledge_search", "status": "ok", "input": second},
+            {"name": "knowledge_search", "status": "error", "input": first},
+        ])
+        self.assertFalse(row["scores"]["tool_routing_accuracy"])
+
+    async def test_tool_end_without_start_keeps_legacy_call_shape(self):
+        class EndOnlyStream:
+            async def astream(self, *args, **kwargs):
+                yield {"type": "tool_end", "tool": "get_time", "status": "ok"}
+                yield {"type": "status", "stage": "answering"}
+                yield {"type": "token", "delta": "final"}
+
+        case = {**_case("end-only"), "expected_tool": "get_time"}
+        row = await _measure_case(EndOnlyStream(), _fake_judge(), [], case)
+        self.assertEqual(row["tools"], [{"name": "get_time", "status": "ok"}])
+        self.assertTrue(row["scores"]["tool_routing_accuracy"])
 
     async def test_canceled_preliminary_text_cannot_produce_a_live_latency(self):
         class IncompleteStream:
@@ -247,3 +295,8 @@ class LiveReportTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(set(report["requires_live_model"]), {*LIVE_MINIMUMS, "p95_ttft_ms"})
         self.assertEqual(report["requires_live_model"]["p95_ttft_ms"], expected["p95_e2e_ttft_ms"])
         self.assertEqual(report["measurement_conditions"]["latency_breakdown"], expected)
+        self.assertEqual(report["measurement_conditions"]["latency_gate_thresholds_ms"], {
+            "p95_generation_ttft_ms": 2000,
+            "direct_p95_ttft_ms": 4500,
+            "rag_p95_ttft_ms": 8000,
+        })

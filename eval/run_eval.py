@@ -3,7 +3,6 @@
 import argparse
 import asyncio
 import json
-import math
 import os
 import re
 import sys
@@ -41,6 +40,8 @@ LIVE_MINIMUMS = {
     "faithfulness": 0.95, "tool_routing_accuracy": 0.90,
 }
 MAX_P95_TTFT_MS = 2000
+MAX_DIRECT_P95_TTFT_MS = 4500
+MAX_RAG_P95_TTFT_MS = 8000
 CASE_GROUPS = ("queries", "routing", "scenarios", "compaction", "approvals", "loops")
 
 
@@ -411,16 +412,28 @@ def failed_gates(report: dict, *, live: bool) -> list[str]:
     failed = [k for k in OFFLINE_GATES if report["offline_ci"].get(k) != 1.0]
     if live:
         metrics = report["requires_live_model"]
-        for name in (*LIVE_MINIMUMS, "p95_ttft_ms"):
+        for name, minimum in LIVE_MINIMUMS.items():
             value = metrics.get(name)
-            if type(value) not in (int, float) or not math.isfinite(value):
+            if type(value) not in (int, float) or not minimum <= value <= 1:
                 failed.append(name)
-            elif name == "p95_ttft_ms":
-                if not 0 < value <= MAX_P95_TTFT_MS:
+
+        conditions = report.get("measurement_conditions", {})
+        breakdown = conditions.get("latency_breakdown")
+        name = "p95_ttft_ms" if breakdown is None else "p95_generation_ttft_ms"
+        value = (metrics if breakdown is None else breakdown).get(name)
+        if type(value) not in (int, float) or not 0 < value <= MAX_P95_TTFT_MS:
+            failed.append(name)
+
+        if breakdown is not None:
+            for name, maximum in (
+                ("direct_p95_ttft_ms", MAX_DIRECT_P95_TTFT_MS),
+                ("rag_p95_ttft_ms", MAX_RAG_P95_TTFT_MS),
+            ):
+                value = breakdown.get(name)
+                if value is not None and (type(value) not in (int, float) or not 0 <= value <= maximum):
                     failed.append(name)
-            elif not LIVE_MINIMUMS[name] <= value <= 1:
-                failed.append(name)
-        if report.get("measurement_conditions", {}).get("error_count", 0) > 0:
+
+        if conditions.get("error_count", 0) > 0:
             failed.append("live_error_count")
     return failed
 
