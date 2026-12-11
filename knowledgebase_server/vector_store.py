@@ -3,22 +3,27 @@
 import json
 import logging
 import math
+import os
 import re
 import sqlite3
 import unicodedata
-from collections import Counter
+from collections import Counter, OrderedDict
+from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
 from contextvars import copy_context
 from pathlib import Path
+from threading import Lock
+from time import monotonic
 from typing import Literal
 
 import numpy as np
 from langchain_core.documents import Document
 from langchain_core.embeddings import Embeddings
 from langchain_openai import OpenAIEmbeddings
+from pydantic import SecretStr
 
-from auth.security import current_identity, owner_id
+from auth.security import current_identity, digest, owner_id
 from db_server import base
 from db_server.knowledge_base_repository import READABLE_DOCUMENT
 from config.setting import DEFAULT_BASE_URL, KB_DIR, TIME_OUT, get_env, relevance_threshold
@@ -35,6 +40,19 @@ _TOKEN_GROUPS = re.compile(
 )
 _CJK_INITIAL = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U000323af]")
 _LOG = logging.getLogger(__name__)
+_EMBEDDING_CLIENT_LOCK = Lock()
+_EMBEDDING_CLIENT_ENV = (
+    "OPENAI_API_TYPE", "OPENAI_API_VERSION", "OPENAI_ORG_ID", "OPENAI_ORGANIZATION", "OPENAI_PROJECT_ID",
+    "OPENAI_PROXY", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "SSL_CERT_FILE", "SSL_CERT_DIR",
+)
+_embedding_client: OpenAIEmbeddings | None = None
+_embedding_client_settings: tuple | None = None
+
+_QueryVectorKey = tuple[str | None, str, str, str]
+_QUERY_VECTOR_CACHE_MAXSIZE = 128
+_QUERY_VECTOR_CACHE_TTL = 300
+_QUERY_VECTOR_CACHE_LOCK = Lock()
+_QUERY_VECTOR_CACHE: OrderedDict[_QueryVectorKey, tuple[float, np.ndarray]] = OrderedDict()
 
 
 def _load_sqlite_vec(db: sqlite3.Connection) -> bool:
@@ -61,17 +79,25 @@ def get_vector_backend_status() -> dict:
 
 
 def get_embedding() -> Embeddings | None:
+    global _embedding_client, _embedding_client_settings
+
     api_key = get_env("SILICONFLOW_API_KEY")
     if not api_key:
+        with _EMBEDDING_CLIENT_LOCK:
+            _embedding_client = _embedding_client_settings = None
         return None
-    return OpenAIEmbeddings(
-        api_key=api_key,
-        base_url=get_env("SILICONFLOW_BASE_URL", DEFAULT_BASE_URL) or DEFAULT_BASE_URL,
-        model=get_env("EMBEDDING_MODEL", "BAAI/bge-large-zh-v1.5") or "BAAI/bge-large-zh-v1.5",
-        check_embedding_ctx_length=False,
-        timeout=TIME_OUT,
-        max_retries=0,
-    )
+
+    base_url = get_env("SILICONFLOW_BASE_URL", DEFAULT_BASE_URL) or DEFAULT_BASE_URL
+    model = get_env("EMBEDDING_MODEL", "BAAI/bge-large-zh-v1.5") or "BAAI/bge-large-zh-v1.5"
+    settings = (base_url, model, digest(api_key), TIME_OUT, *(os.getenv(name) for name in _EMBEDDING_CLIENT_ENV))
+    with _EMBEDDING_CLIENT_LOCK:
+        if settings != _embedding_client_settings:
+            _embedding_client = OpenAIEmbeddings(
+                api_key=api_key, base_url=base_url, model=model,
+                check_embedding_ctx_length=False, timeout=TIME_OUT, max_retries=0,
+            )
+            _embedding_client_settings = settings
+        return _embedding_client
 
 
 def safe_child_path(root: str | Path, name: str) -> Path:
@@ -417,10 +443,82 @@ def _bm25_scores(rows: list[tuple[str, sqlite3.Row]], query: str) -> dict[int, f
     return scores
 
 
+def _query_cache_prefix(model: Embeddings | None) -> tuple[str | None, str, str] | None:
+    if type(model) is not OpenAIEmbeddings or not isinstance(model.openai_api_key, SecretStr):
+        return None
+    return model.openai_api_base, model.model, digest(model.openai_api_key.get_secret_value())
+
+
+def _cached_query_vector(key: _QueryVectorKey) -> np.ndarray | None:
+    with _QUERY_VECTOR_CACHE_LOCK:
+        entry = _QUERY_VECTOR_CACHE.get(key)
+        if entry is None:
+            return None
+        expires_at, vector = entry
+        if expires_at <= monotonic():
+            del _QUERY_VECTOR_CACHE[key]
+            return None
+        _QUERY_VECTOR_CACHE.move_to_end(key)
+        return vector
+
+
+def _cache_query_vectors(vectors: dict[_QueryVectorKey, np.ndarray]) -> None:
+    with _QUERY_VECTOR_CACHE_LOCK:
+        expires_at = monotonic() + _QUERY_VECTOR_CACHE_TTL
+        for key, vector in vectors.items():
+            vector.setflags(write=False)
+            _QUERY_VECTOR_CACHE[key] = (expires_at, vector)
+            _QUERY_VECTOR_CACHE.move_to_end(key)
+        while len(_QUERY_VECTOR_CACHE) > _QUERY_VECTOR_CACHE_MAXSIZE:
+            _QUERY_VECTOR_CACHE.popitem(last=False)
+
+
+def warm_query_vectors(
+    queries: Sequence[str], embeddings: Embeddings | None = None,
+    *, kb_names: Sequence[str] | None = None, kb_dir: str | Path | None = None,
+) -> None:
+    """Precompute default online query vectors, optionally limiting preflight to the search scope."""
+    if embeddings is not None or not queries:
+        return
+    try:
+        model = get_embedding()
+        prefix = _query_cache_prefix(model)
+        if prefix is None:
+            return
+        missing = [text for text in dict.fromkeys(queries) if _cached_query_vector((*prefix, text)) is None]
+        if not missing:
+            return
+        if kb_names is not None:
+            enforce_acl = kb_dir is None and current_identity() is not None
+            if not any(
+                _has_embeddings(_index_path(name, kb_dir=kb_dir), name if enforce_acl else None)
+                for name in kb_names
+            ):
+                return
+        vectors = model.embed_documents(missing)
+        _cache_query_vectors({
+            (*prefix, text): _normalize_vector(vector)
+            for text, vector in zip(missing, vectors, strict=True)
+        })
+    except Exception as exc:
+        _LOG.warning("批量查询向量不可用，回退逐条检索（%s）", type(exc).__name__)
+
+
 def _query_vector(query: str, embeddings: Embeddings | None) -> np.ndarray | None:
     try:
         model = embeddings if embeddings is not None else get_embedding()
-        return _normalize_vector(model.embed_query(query)) if model is not None else None
+        if model is None:
+            return None
+        prefix = _query_cache_prefix(model) if embeddings is None else None
+        if prefix is None:
+            return _normalize_vector(model.embed_query(query))
+        key = (*prefix, query)
+        cached = _cached_query_vector(key)
+        if cached is not None:
+            return cached
+        vector = _normalize_vector(model.embed_query(query))
+        _cache_query_vectors({key: vector})
+        return vector
     except Exception as exc:
         _LOG.warning("查询向量不可用，使用 BM25 检索（%s）", type(exc).__name__)
         return None
@@ -650,6 +748,14 @@ def search_kb_docs(
     )
 
 
+def list_local_kb_names(*, kb_dir: str | Path | None = None) -> list[str]:
+    root = safe_child_path(KB_DIR if kb_dir is None else kb_dir, owner_id())
+    return sorted(
+        entry.name for entry in root.iterdir()
+        if entry.is_dir() and not entry.name.startswith(".") and not entry.is_symlink()
+    ) if root.is_dir() else []
+
+
 def search_all_kbs_docs(
     query: str, k: int = 2, mode: SearchMode = "hybrid", rerank: bool = True, *,
     kb_names: list[str] | None = None, embeddings: Embeddings | None = None,
@@ -657,11 +763,7 @@ def search_all_kbs_docs(
     min_relevance: float | None = None,
 ) -> list[dict]:
     if kb_names is None:
-        root = safe_child_path(KB_DIR if kb_dir is None else kb_dir, owner_id())
-        kb_names = sorted(
-            entry.name for entry in root.iterdir()
-            if entry.is_dir() and not entry.name.startswith(".") and not entry.is_symlink()
-        ) if root.is_dir() else []
+        kb_names = list_local_kb_names(kb_dir=kb_dir)
     return _search_docs(
         list(dict.fromkeys(kb_names)), query, k, mode, rerank,
         embeddings=embeddings, kb_dir=kb_dir, online_rerank=online_rerank,

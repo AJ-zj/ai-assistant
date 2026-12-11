@@ -1,15 +1,26 @@
 """Search the local knowledge index with explicit request scope."""
 
 import re
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 from pathlib import Path
 
 from langchain_core.embeddings import Embeddings
 
 from auth.security import current_identity, owner_id
+from config.kb_scope import NO_KB_SCOPE
 from db_server.audit_repository import record
 from db_server.base import connect_db
 from knowledgebase_server.reranker import rerank_hits
-from knowledgebase_server.vector_store import search_all_kbs_docs, search_kb_docs
+from knowledgebase_server.vector_store import (
+    list_local_kb_names,
+    search_all_kbs_docs,
+    search_kb_docs,
+    warm_query_vectors,
+)
+
+
+_CROSS_KB_NAMES = frozenset({"null", "none", "all", "*"})
 
 
 class KnowledgeSearch:
@@ -33,13 +44,24 @@ class KnowledgeSearch:
         *, min_relevance: float | None = None,
     ) -> tuple[str, list[dict]]:
         query = query.strip()
-        kb_name = kb_name.strip() if kb_name else None
+        kb_name = (kb_name or "").strip() or None
         if not query:
             raise ValueError("查询内容不能为空")
         scope = list(dict.fromkeys(kb_scope or []))
+        if NO_KB_SCOPE in scope or ":none" in scope:
+            raise ValueError("当前会话禁止检索私有知识库。")
         scoped = bool(scope) and scope != ["all"]
-        if kb_name and scoped and kb_name not in scope:
-            raise ValueError("该知识库超出本次会话的检索范围")
+        is_sentinel = bool(kb_name and kb_name.casefold() in _CROSS_KB_NAMES)
+
+        def resolve_name(known_names=()):
+            if is_sentinel and kb_name not in known_names and not (scoped and kb_name in scope):
+                return None
+            if kb_name and scoped and kb_name not in scope:
+                raise ValueError("该知识库超出本次会话的检索范围")
+            return kb_name
+
+        if not is_sentinel:
+            kb_name = resolve_name()
 
         if self._use_catalog and current_identity() is not None:
             # The registered libraries for this owner are authoritative, including
@@ -48,6 +70,8 @@ class KnowledgeSearch:
                 owned = {row[0] for row in db.execute(
                     "SELECT kb_name FROM knowledge_base WHERE owner_id=?", (owner_id(),)
                 )}
+                if is_sentinel:
+                    kb_name = resolve_name(owned)
                 requested = [kb_name] if kb_name else scope if scoped else sorted(owned)
                 if any(name not in owned for name in requested):
                     record(db, "search_kb", "knowledge_base", kb_name, status="denied")
@@ -55,9 +79,11 @@ class KnowledgeSearch:
                 record(db, "search_kb", "knowledge_base", kb_name)
             scope = requested
             scoped = True
+        elif is_sentinel:
+            kb_name = resolve_name(list_local_kb_names(kb_dir=self._retrieval_options.get("kb_dir")))
 
         search_queries = list(dict.fromkeys([query, *(part.strip() for part in queries or [])]))
-        alternatives = [part for part in search_queries[1:] if part]
+        search_queries = [part for part in search_queries if part]
 
         def retrieve(text: str, **options) -> list[dict]:
             options = {**self._retrieval_options, **options}
@@ -69,13 +95,25 @@ class KnowledgeSearch:
                 return search_all_kbs_docs(text, kb_names=scope, **options)
             return search_all_kbs_docs(text, **options)
 
-        if alternatives:
-            candidates = [
-                hit for text in (query, *alternatives)
-                for hit in retrieve(text, k=12, rerank=False, min_relevance=0.0)
-            ]
+        if len(search_queries) > 1 and (not scoped or scope):
+            kb_dir = self._retrieval_options.get("kb_dir")
+            if kb_name:
+                names = [kb_name]
+            elif scoped:
+                names = scope
+            else:
+                names = list_local_kb_names(kb_dir=kb_dir)
+            warm_query_vectors(
+                search_queries, self._retrieval_options.get("embeddings"), kb_names=names, kb_dir=kb_dir,
+            )
+            with ThreadPoolExecutor(max_workers=min(4, len(search_queries))) as pool:
+                pending = [
+                    pool.submit(copy_context().run, retrieve, text, k=12, rerank=False, min_relevance=0.0)
+                    for text in search_queries
+                ]
+                candidates = [hit for task in pending for hit in task.result()]
             results = rerank_hits(
-                query, candidates, k=3, online=self._online_rerank, alternate_queries=alternatives,
+                query, candidates, k=3, online=self._online_rerank, alternate_queries=search_queries[1:],
                 min_relevance=min_relevance,
             )
         else:

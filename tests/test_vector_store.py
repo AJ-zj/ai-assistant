@@ -6,6 +6,7 @@ import struct
 import tempfile
 import threading
 import unittest
+from collections import OrderedDict
 from contextlib import closing
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -261,6 +262,73 @@ class VectorStoreTest(unittest.TestCase):
         hit = vs.hybrid_search("服务故障", "中文", embeddings=self.embedder)[0]
         self.assertIsNone(hit["vector_score"])
 
+    def test_embedding_client_reused_until_settings_change(self):
+        with patch.dict(os.environ, {
+            "SILICONFLOW_API_KEY": "fake-embedding-client",
+            "SILICONFLOW_BASE_URL": "https://embeddings.test/v1",
+            "EMBEDDING_MODEL": "test-embedder",
+        }):
+            model = vs.get_embedding()
+            self.assertIsInstance(model, vs.OpenAIEmbeddings)
+            self.assertIs(vs.get_embedding(), model)
+            with patch.dict(os.environ, {"EMBEDDING_MODEL": "other-embedder"}):
+                self.assertIsNot(vs.get_embedding(), model)
+                self.assertEqual(vs.get_embedding().model, "other-embedder")
+            with patch.dict(os.environ, {"SILICONFLOW_API_KEY": ""}):
+                self.assertIsNone(vs.get_embedding())
+
+    def test_default_query_vectors_are_batched_and_expire_in_lru_order(self):
+        model = vs.OpenAIEmbeddings(
+            api_key="fake-query-cache", base_url="https://embeddings.test/v1", model="test-embedder",
+        )
+        with (
+            patch.object(vs, "get_embedding", return_value=model),
+            patch.object(vs, "_QUERY_VECTOR_CACHE", OrderedDict()),
+            patch.object(vs, "_QUERY_VECTOR_CACHE_MAXSIZE", 2),
+            patch.object(vs, "monotonic", return_value=10.0) as now,
+            patch.object(vs.OpenAIEmbeddings, "embed_documents", return_value=[[1, 0], [0, 1]]) as batch,
+            patch.object(vs.OpenAIEmbeddings, "embed_query", return_value=[0, 1]) as individual,
+        ):
+            vs.warm_query_vectors(["alpha", "beta", "alpha"])
+            batch.assert_called_once_with(["alpha", "beta"])
+            self.assertEqual(vs._query_vector("alpha", None).tolist(), [1, 0])
+            individual.assert_not_called()
+
+            self.assertEqual(vs._query_vector("gamma", None).tolist(), [0, 1])
+            self.assertEqual(vs._query_vector("alpha", None).tolist(), [1, 0])
+            self.assertEqual(individual.call_count, 1)
+            self.assertEqual(vs._query_vector("beta", None).tolist(), [0, 1])
+            self.assertEqual(individual.call_count, 2)
+
+            now.return_value += 301
+            vs._query_vector("alpha", None)
+            self.assertEqual(individual.call_count, 3)
+
+    def test_query_vectors_never_cache_explicit_or_offline_embeddings(self):
+        model = vs.OpenAIEmbeddings(
+            api_key="fake-explicit-query", base_url="https://embeddings.test/v1", model="test-embedder",
+        )
+        with (
+            patch.object(vs.OpenAIEmbeddings, "embed_documents") as batch,
+            patch.object(vs.OpenAIEmbeddings, "embed_query", side_effect=[[1, 0], [0, 1]]) as individual,
+        ):
+            vs.warm_query_vectors(["alpha", "beta"], embeddings=model)
+            self.assertEqual(vs._query_vector("alpha", model).tolist(), [1, 0])
+            self.assertEqual(vs._query_vector("alpha", model).tolist(), [0, 1])
+            batch.assert_not_called()
+            self.assertEqual(individual.call_count, 2)
+
+        with (
+            patch.object(vs, "get_embedding", return_value=self.embedder),
+            patch.object(self.embedder, "embed_documents") as batch,
+            patch.object(self.embedder, "embed_query", side_effect=[[1, 0], [0, 1]]) as individual,
+        ):
+            vs.warm_query_vectors(["alpha", "beta"])
+            self.assertEqual(vs._query_vector("alpha", None).tolist(), [1, 0])
+            self.assertEqual(vs._query_vector("alpha", None).tolist(), [0, 1])
+            batch.assert_not_called()
+            self.assertEqual(individual.call_count, 2)
+
     def test_cross_library_search_respects_scope_and_top_k(self):
         doc = Document(page_content="中文检索", metadata={"source": "a.txt"})
         for name in ("公开库", "内部库"):
@@ -271,7 +339,9 @@ class VectorStoreTest(unittest.TestCase):
 
     def test_concurrent_workers_keep_identity_and_filter_documents_before_ranking(self):
         from app_server import app
+        from auth.security import Identity, service_context
         from tests.auth_fixture import isolated_client
+        from tools.knowledge_search import KnowledgeSearch
 
         with isolated_client(app, self.root) as client, patch.object(vs, "get_embedding", return_value=self.embedder):
             # The bootstrap admin is intentionally user_id="default" for legacy
@@ -322,6 +392,27 @@ class VectorStoreTest(unittest.TestCase):
             self.assertEqual([(hit["kb_name"], hit["sources"]) for hit in hits],
                              [("alpha", "allowed.txt"), ("beta", "allowed.txt")])
             self.assertEqual(len(search(1)), 1)
+
+            model = vs.OpenAIEmbeddings(
+                api_key="fake-multi-query", base_url="https://embeddings.test/v1", model="test-embedder",
+            )
+            owners.clear()
+            identities.clear()
+            with (
+                service_context(Identity(second_user_id, "second-tenant", "user")),
+                patch.object(vs, "get_embedding", return_value=model),
+                patch.object(vs.OpenAIEmbeddings, "embed_documents", return_value=[[0, 1], [0, 1]]) as batch,
+                patch.object(vs.OpenAIEmbeddings, "embed_query", return_value=[0, 1]) as individual,
+                patch.object(vs, "_read_search_rows", side_effect=concurrent_read),
+            ):
+                _, citations = KnowledgeSearch(online_rerank=False).search(
+                    "needle", kb_name="null", kb_scope=["alpha"], queries=["visible", "visible"],
+                )
+            batch.assert_called_once_with(["needle", "visible"])
+            individual.assert_not_called()
+            self.assertEqual(owners, [second_user_id, second_user_id])
+            self.assertEqual([(item["kb_name"], item["source"]) for item in citations],
+                             [("alpha", "allowed.txt")])
 
     def test_document_relevance_filters_background_and_can_be_overridden(self):
         docs = [Document(page_content="千川 指南", metadata={"source": "guide.txt"})]

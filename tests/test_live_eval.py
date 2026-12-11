@@ -2,11 +2,12 @@
 
 import json
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from eval.live import (
-    Judgment, _cases, _measure_case, _run_case_with_retry, _score, _summarize, require_live_key,
+    Judgment, _cases, _measure_case, _run, _run_case_with_retry, _score, _summarize, require_live_key,
 )
 from eval.run_eval import DATASET, LIVE_MINIMUMS, OFFLINE_GATES, failed_gates
 
@@ -119,6 +120,8 @@ class LiveRetryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(row["status"], "ok")
         self.assertNotIn("error", row)
         self.assertIsInstance(row["ttft_ms"], float)
+        self.assertEqual(row["generation_ttft_ms"], row["ttft_ms"])
+        self.assertLessEqual(row["first_event_ms"], row["ttft_ms"])
         self.assertTrue(row["scores"]["refusal_accuracy"])
         self.assertTrue(row["scores"]["tool_routing_accuracy"])
         scores, _ = _summarize([row])
@@ -138,6 +141,8 @@ class LiveRetryTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("RuntimeError", row["error"])
         self.assertIn("No streamed answer token", row["error"])
         self.assertIsNone(row["ttft_ms"])
+        self.assertIsNone(row["generation_ttft_ms"])
+        self.assertIsNone(row["first_event_ms"])
         for name in ("refusal_accuracy", "tool_routing_accuracy", "hit_at_3",
                      "citation_accuracy", "faithfulness"):
             self.assertIn(name, row["scores"], name)
@@ -160,6 +165,36 @@ class LiveRetryTests(unittest.IsolatedAsyncioTestCase):
 
 
 class LiveStreamTests(unittest.IsolatedAsyncioTestCase):
+    async def test_latency_uses_first_visible_event_and_retained_answer(self):
+        now = 4.0
+
+        class TimedStream:
+            async def astream(self, *args, **kwargs):
+                nonlocal now
+                for now, event in (
+                    (4.125, {"type": "context_compacted"}),
+                    (4.250, {"type": "token", "delta": ""}),
+                    (4.375, {"type": "tool_start", "tool": "get_time"}),
+                    (4.500, {"type": "tool_end", "tool": "get_time", "status": "ok"}),
+                    (4.625, {"type": "status", "stage": "answering"}),
+                    (4.750, {"type": "token", "delta": "draft"}),
+                    (4.875, {"type": "token_reset"}),
+                    (5.000, {"type": "tool_start", "tool": "knowledge_search"}),
+                    (5.250, {"type": "tool_end", "tool": "knowledge_search", "status": "ok"}),
+                    (5.500, {"type": "status", "stage": "answering"}),
+                    (5.750, {"type": "token", "delta": "final"}),
+                    (6.000, {"type": "token", "delta": " answer"}),
+                ):
+                    yield event
+
+        with patch("eval.live.perf_counter", side_effect=lambda: now):
+            row = await _measure_case(TimedStream(), _fake_judge(), [], _case("timed"))
+
+        self.assertEqual(row["answer"], "final answer")
+        self.assertEqual(row["first_event_ms"], 375)
+        self.assertEqual(row["ttft_ms"], 1750)
+        self.assertEqual(row["generation_ttft_ms"], 500)
+
     async def test_canceled_preliminary_text_cannot_produce_a_live_latency(self):
         class IncompleteStream:
             async def astream(self, *args, **kwargs):
@@ -172,3 +207,43 @@ class LiveStreamTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(RuntimeError, "No streamed answer token"):
             await _measure_case(IncompleteStream(), judge, [], {"id": "incomplete", "request": "q"})
         judge.ainvoke.assert_not_awaited()
+
+
+class LiveReportTests(unittest.IsolatedAsyncioTestCase):
+    async def test_latency_breakdown_uses_observed_tools_and_preserves_live_gates(self):
+        def row(tool, ttft, generation, first_event):
+            return {
+                "source": "seed", "status": "ok", "scores": dict.fromkeys(LIVE_MINIMUMS, True),
+                "tools": [{"name": tool, "status": "ok"}] if tool else [], "ttft_ms": ttft,
+                "generation_ttft_ms": generation, "first_event_ms": first_event,
+            }
+
+        rows = [
+            row(None, 250, 250, 200),
+            row("get_time", 500, 300, 150),
+            row("knowledge_search", 1000, 100, 100),
+        ]
+        expected = {
+            "p95_e2e_ttft_ms": 1000, "p95_generation_ttft_ms": 300, "p95_first_event_ms": 200,
+            "direct_p95_ttft_ms": 500, "rag_p95_ttft_ms": 1000,
+        }
+        summary, _ = _summarize(rows)
+        self.assertEqual(summary["latency_breakdown"], expected)
+        direct_only, _ = _summarize(rows[:2])
+        rag_only, _ = _summarize(rows[2:])
+        self.assertIsNone(direct_only["latency_breakdown"]["rag_p95_ttft_ms"])
+        self.assertIsNone(rag_only["latency_breakdown"]["direct_p95_ttft_ms"])
+
+        with (
+            patch("eval.live._cases", return_value=[_case(str(i)) for i in range(len(rows))]),
+            patch("eval.run_eval._build_index"),
+            patch("eval.run_eval._fixture_mcp_tools", return_value=[]),
+            patch("eval.live.build_agent_graph"),
+            patch("eval.live.ChatOpenAI"),
+            patch("eval.live._run_case_with_retry", side_effect=rows),
+        ):
+            report = await _run({"documents": []}, Path("unused"), "fake-key")
+
+        self.assertEqual(set(report["requires_live_model"]), {*LIVE_MINIMUMS, "p95_ttft_ms"})
+        self.assertEqual(report["requires_live_model"]["p95_ttft_ms"], expected["p95_e2e_ttft_ms"])
+        self.assertEqual(report["measurement_conditions"]["latency_breakdown"], expected)

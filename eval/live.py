@@ -97,24 +97,30 @@ async def _measure_case(graph, judge, catalog: list[dict], case: dict) -> dict:
     }
     calls, evidence, tokens = [], [], []
     streaming_answer = False
-    ttft = None
-    started = perf_counter()
+    first_event_ms = ttft = generation_ttft_ms = None
+    started = generation_started = perf_counter()
     async for event in graph.astream(inputs, stream_mode="custom"):
-        kind = event["type"]
-        if kind == "status" and event["stage"] == "answering":
+        received_at = perf_counter()
+        kind = event.get("type")
+        delta = event.get("delta")
+        if first_event_ms is None and (kind in ("status", "tool_start") or (kind == "token" and delta)):
+            first_event_ms = 1000 * (received_at - started)
+        if kind == "status" and event.get("stage") == "answering":
             streaming_answer = True
         elif kind == "token_reset":
             tokens.clear()
-            ttft = None
+            ttft = generation_ttft_ms = None
             streaming_answer = False
-        elif kind == "token" and streaming_answer and event["delta"]:
+        elif kind == "token" and streaming_answer and delta:
             if ttft is None:
-                ttft = 1000 * (perf_counter() - started)
-            tokens.append(event["delta"])
+                ttft = 1000 * (received_at - started)
+                generation_ttft_ms = 1000 * (received_at - generation_started)
+            tokens.append(delta)
         elif kind == "citations":
             evidence.extend(event["items"])
         elif kind == "tool_end":
-            calls.append({"name": event["tool"], "status": event["status"]})
+            generation_started = received_at
+            calls.append({"name": event["tool"], "status": event.get("status")})
     answer = "".join(tokens)
     if ttft is None or not answer.strip():
         raise RuntimeError(f"No streamed answer token for {case['id']}")
@@ -135,6 +141,7 @@ async def _measure_case(graph, judge, catalog: list[dict], case: dict) -> dict:
     return {
         "id": case["id"], "source": case["source"], "category": case["category"],
         "answer": answer, "citations": evidence, "tools": calls, "ttft_ms": ttft,
+        "first_event_ms": first_event_ms, "generation_ttft_ms": generation_ttft_ms,
         "scores": scores, "judgment": verdict.model_dump(),
     }
 
@@ -164,7 +171,8 @@ def _error_row(case: dict, exc: Exception) -> dict:
     return {
         "id": case["id"], "source": case["source"], "category": case["category"],
         "status": "error", "error": f"{type(exc).__name__}: {exc}",
-        "ttft_ms": None, "answer": "", "citations": [], "tools": [], "scores": scores,
+        "ttft_ms": None, "first_event_ms": None, "generation_ttft_ms": None,
+        "answer": "", "citations": [], "tools": [], "scores": scores,
     }
 
 
@@ -194,6 +202,10 @@ async def _run_case_with_retry(graph, judge, catalog: list[dict], case: dict,
         return {**row, "status": "ok"}
 
 
+def _p95(values: list[float]) -> float | None:
+    return sorted(values)[math.ceil(len(values) * 0.95) - 1] if values else None
+
+
 def _summarize(rows: list[dict]) -> tuple[dict, dict]:
     scores, denominators = {}, {}
     for name in ("hit_at_3", "citation_accuracy", "refusal_accuracy", "faithfulness", "tool_routing_accuracy"):
@@ -202,13 +214,28 @@ def _summarize(rows: list[dict]) -> tuple[dict, dict]:
             raise ValueError(f"No eligible live cases for {name}")
         scores[name] = sum(observations) / len(observations)
         denominators[name] = len(observations)
-    latencies = sorted(
-        row["ttft_ms"] for row in rows if type(row.get("ttft_ms")) in (int, float)
-    )
-    if not latencies:
+    direct_latencies, rag_latencies = [], []
+    for row in rows:
+        ttft = row.get("ttft_ms")
+        if type(ttft) in (int, float):
+            used_search = any(call["name"] == "knowledge_search" for call in row.get("tools", []))
+            (rag_latencies if used_search else direct_latencies).append(ttft)
+    p95_ttft = _p95(direct_latencies + rag_latencies)
+    if p95_ttft is None:
         raise ValueError("No live cases produced a TTFT measurement")
-    scores["p95_ttft_ms"] = latencies[math.ceil(len(latencies) * 0.95) - 1]
-    denominators["p95_ttft_ms"] = len(latencies)
+    scores["p95_ttft_ms"] = p95_ttft
+    denominators["p95_ttft_ms"] = len(direct_latencies) + len(rag_latencies)
+    scores["latency_breakdown"] = {
+        "p95_e2e_ttft_ms": p95_ttft,
+        "p95_generation_ttft_ms": _p95([
+            row["generation_ttft_ms"] for row in rows if type(row.get("generation_ttft_ms")) in (int, float)
+        ]),
+        "p95_first_event_ms": _p95([
+            row["first_event_ms"] for row in rows if type(row.get("first_event_ms")) in (int, float)
+        ]),
+        "direct_p95_ttft_ms": _p95(direct_latencies),
+        "rag_p95_ttft_ms": _p95(rag_latencies),
+    }
     scores["error_count"] = sum(row.get("status") == "error" for row in rows)
     return scores, denominators
 
@@ -244,6 +271,7 @@ async def _run(dataset: dict, root: Path, key: str) -> dict:
     ]
     scores, denominators = _summarize(rows)
     error_count = scores.pop("error_count", 0)
+    latency_breakdown = scores.pop("latency_breakdown")
     return {
         "requires_live_model": scores,
         "measurement_conditions": {
@@ -252,7 +280,11 @@ async def _run(dataset: dict, root: Path, key: str) -> dict:
             "measured_at": measured_at, "judge_model": runtime["model"],
             "sample_count_by_source": dict(Counter(row["source"] for row in rows)),
             "metric_sample_counts": denominators,
+            "latency_breakdown": latency_breakdown,
             "ttft_definition": "Agent invocation to first retained answer text delta, nearest-rank p95, excludes judging.",
+            "generation_ttft_definition": "Receipt of the last tool_end before the retained answer (agent invocation when there are no tools) to its first text delta, nearest-rank p95.",
+            "first_event_definition": "Agent invocation to receipt of the first status, tool_start, or non-empty token event, nearest-rank p95.",
+            "direct_rag_definition": "End-to-end TTFT grouped by whether the run called knowledge_search.",
             "retrieval_definition": "At least one expected source among first three returned citations, in emission order.",
             "citation_definition": "Grounded questions with every required file cited and claim-level support judged against its excerpt.",
             "tool_names": [tool.name for tool in tools],

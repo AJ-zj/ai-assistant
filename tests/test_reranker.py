@@ -12,6 +12,7 @@ from langchain_core.documents import Document
 from app_server import app
 from tests.auth_fixture import isolated_client
 from knowledgebase_server import reranker, vector_store
+from tools.knowledge_search import KnowledgeSearch
 from tools.tools_select import knowledge_search_tool
 
 
@@ -68,6 +69,47 @@ class RerankerTest(unittest.TestCase):
                 result = reranker.rerank_hits("annual leave policy", hits, k=2)
         self.assertEqual(result[0]["sources"], "exact.txt")
 
+    def test_empty_candidates_skip_provider_and_singleton_keeps_semantic_score(self):
+        hit = {"sources": "manual.txt", "page_contents": "员工年假政策"}
+        with (
+            patch.dict(os.environ, {"SILICONFLOW_API_KEY": "fake"}),
+            patch.object(reranker, "_online_scores", return_value=[0.9]) as remote,
+        ):
+            self.assertEqual(reranker.rerank_hits("annual leave policy", [], k=3), [])
+            remote.assert_not_called()
+            ranked = reranker.rerank_hits("annual leave policy", [hit], k=3)
+            remote.assert_called_once_with("fake", "annual leave policy", ["员工年假政策"])
+        self.assertEqual(ranked[0]["rerank_score"], 0.9)
+
+    def test_search_sentinels_stay_within_scope_and_preserve_literal_names(self):
+        search = KnowledgeSearch(kb_dir=self.root, online_rerank=False)
+
+        def add_library(name):
+            vector_store.add_documents(name, [
+                Document(page_content="annual leave policy", metadata={"source": f"{name}.txt"}),
+            ], kb_dir=self.root)
+
+        for name in ("allowed", "private"):
+            add_library(name)
+        for sentinel in (" NuLl ", "ALL", "none", "*", "", "  "):
+            with self.subTest(sentinel=sentinel):
+                _, citations = search.search("annual leave policy", kb_name=sentinel, kb_scope=["allowed"])
+                self.assertEqual([item["kb_name"] for item in citations], ["allowed"])
+        with self.assertRaisesRegex(ValueError, "超出本次会话"):
+            search.search("annual leave policy", kb_name="private", kb_scope=["allowed"])
+
+        add_library("__none__")
+        for scope in (["__none__"], [":none", "allowed"]):
+            with self.assertRaisesRegex(ValueError, "禁止检索私有知识库"):
+                search.search("annual leave policy", kb_name="all", kb_scope=scope)
+
+        for name in ("null", "all"):
+            add_library(name)
+            _, citations = search.search("annual leave policy", kb_name=name, kb_scope=["all"])
+            self.assertEqual([item["kb_name"] for item in citations], [name])
+            with self.assertRaisesRegex(ValueError, "超出本次会话"):
+                search.search("annual leave policy", kb_name=name, kb_scope=["allowed"])
+
     def test_structured_tool_expands_queries_within_scope(self):
         with patch.object(vector_store, "KB_DIR", self.root):
             vector_store.add_documents("allowed", [
@@ -86,6 +128,26 @@ class RerankerTest(unittest.TestCase):
         self.assertEqual({item["source"] for item in citations}, {"leave.txt", "travel.txt"})
         self.assertEqual(len(citations), 2)
         self.assertTrue(all(item["rerank_score"] is not None for item in citations))
+
+    def test_multi_query_bm25_index_does_not_call_embedding_service(self):
+        vector_store.add_documents("allowed", [
+            Document(page_content="annual leave policy", metadata={"source": "leave.txt"}),
+            Document(page_content="差旅报销单", metadata={"source": "travel.txt"}),
+        ], kb_dir=self.root)
+        model = vector_store.OpenAIEmbeddings(
+            api_key="fake-bm25-only", base_url="https://embeddings.test/v1", model="test-embedder",
+        )
+        with (
+            patch.object(vector_store, "get_embedding", return_value=model),
+            patch.object(vector_store.OpenAIEmbeddings, "embed_documents") as batch,
+            patch.object(vector_store.OpenAIEmbeddings, "embed_query") as individual,
+        ):
+            _, citations = KnowledgeSearch(kb_dir=self.root, online_rerank=False).search(
+                "annual leave policy", kb_scope=["allowed"], queries=["差旅报销单"],
+            )
+        self.assertEqual({item["source"] for item in citations}, {"leave.txt", "travel.txt"})
+        batch.assert_not_called()
+        individual.assert_not_called()
 
     def test_both_search_routes_default_to_rerank_and_allow_opt_out(self):
         with isolated_client(app, self.root) as client:

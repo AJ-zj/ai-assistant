@@ -14,14 +14,18 @@ import asyncio
 import sys
 import unittest
 from contextlib import aclosing
+from contextvars import ContextVar
 from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, ToolMessage
+from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import StructuredTool
+from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.errors import GraphRecursionError
+from langgraph.types import Command
 
 from agent.graph import build_agent_graph
 from agent.harness import new_telemetry
@@ -215,6 +219,118 @@ class AgentLoopTest(unittest.TestCase):
         ])
         self.assertEqual(model.seen_messages[-1][-1].content, "[2] source-b")
         self.assertEqual([event["delta"] for event in events if event["type"] == "token"], ["参考 [1] 和 [2]。"])
+
+    def test_read_only_tools_overlap_and_publish_ordered_evidence(self):
+        async def run():
+            release_first = asyncio.Event()
+            caller = ContextVar("test_tool_caller", default="missing")
+            caller.set("tenant-a")
+            seen = {}
+
+            def evidence(text: str, config: RunnableConfig):
+                seen[text] = (caller.get(), config["configurable"]["kb_scope"])
+                caller.set(text)
+                return f"[1] {text}", {"citations": [{"index": 1, "source": text}]}
+
+            async def slower_evidence(text: str, config: RunnableConfig):
+                result = evidence(text, config)
+                try:
+                    await asyncio.wait_for(release_first.wait(), timeout=2)
+                except TimeoutError:
+                    pass
+                return result
+
+            slow = StructuredTool.from_function(
+                coroutine=slower_evidence, name="knowledge_search", description="第一条证据",
+                response_format="content_and_artifact",
+            )
+            fast = StructuredTool.from_function(
+                evidence, name="read_evidence", description="第二条证据", metadata={"risk": "read"},
+                response_format="content_and_artifact",
+            )
+            calls = [
+                {"name": tool.name, "args": {"text": source}, "id": source}
+                for tool, source in ((slow, "source-a"), (fast, "source-b"))
+            ]
+            model = ScriptedModel([AIMessage(content="", tool_calls=calls), AIMessage(content="依据 [1] 和 [2]")])
+            graph = build_agent_graph(model, [slow, fast])
+            inputs = {"messages": [HumanMessage(content="找证据")], "kb_scope": ["visible"]}
+            ends, states = [], []
+            async for mode, event in graph.astream(inputs, stream_mode=["custom", "values"]):
+                if mode == "values":
+                    states.append(event)
+                elif event["type"] == "tool_end":
+                    ends.append(event["call_id"])
+                    if event["call_id"] == "source-b":
+                        release_first.set()
+
+            final = states[-1]
+            self.assertEqual(ends, ["source-b", "source-a"])
+            self.assertEqual(seen, {"source-a": ("tenant-a", ["visible"]), "source-b": ("tenant-a", ["visible"])})
+            self.assertEqual(caller.get(), "tenant-a")
+            self.assertEqual([step["call_id"] for step in final["steps"]], ["source-a", "source-b"])
+            self.assertEqual(final["telemetry"]["tool_calls"], 2)
+            self.assertEqual([item["source"] for item in final["citations"]], ["source-a", "source-b"])
+            self.assertEqual([item["index"] for item in final["citations"]], [1, 2])
+            self.assertEqual([message.content for message in model.seen_messages[-1][-2:]], ["[1] source-a", "[2] source-b"])
+
+        asyncio.run(run())
+
+    def test_batch_with_approval_runs_one_tool_at_a_time(self):
+        async def run():
+            executed = []
+
+            def record(text: str) -> str:
+                executed.append(text)
+                return text
+
+            auto = StructuredTool.from_function(
+                record, name="auto_read", description="直接读取", metadata={"risk": "read"},
+            )
+            ask = StructuredTool.from_function(
+                record, name="approved_read", description="审批后读取",
+                metadata={"risk": "read", "approval_policy": "ask"},
+            )
+            calls = [
+                {"name": tool.name, "args": {"text": text}, "id": text}
+                for tool, text in ((auto, "before"), (ask, "pending"), (auto, "after"))
+            ]
+            model = ScriptedModel([AIMessage(content="", tool_calls=calls), AIMessage(content="完成")])
+            graph = build_agent_graph(model, [auto, ask], checkpointer=InMemorySaver())
+            config = {"configurable": {"thread_id": "mixed-tool-approval"}}
+            paused = await graph.ainvoke({"messages": [HumanMessage(content="读三条数据")]}, config)
+            pending, = paused["__interrupt__"]
+            self.assertEqual(pending.value["call_id"], "pending")
+            self.assertEqual(executed, ["before"])
+
+            final = await graph.ainvoke(Command(resume={pending.id: {"decision": "approve"}}), config)
+            self.assertEqual(executed, ["before", "pending", "after"])
+            self.assertEqual([step["call_id"] for step in final["steps"]], executed)
+            self.assertEqual(final["telemetry"]["approvals_requested"], 1)
+            self.assertEqual(final["telemetry"]["tool_calls"], 3)
+
+        asyncio.run(run())
+
+    def test_batch_with_loop_guard_does_not_run_tools_after_repetition_limit(self):
+        executed = []
+
+        def read(text: str) -> str:
+            executed.append(text)
+            return text
+
+        tool = StructuredTool.from_function(read, name="read", description="读取数据", metadata={"risk": "read"})
+        calls = [
+            {"name": tool.name, "args": {"text": text}, "id": f"read-{index}"}
+            for index, text in enumerate(("repeat", "repeat", "repeat", "different"))
+        ]
+        model = ScriptedModel([AIMessage(content="", tool_calls=calls), AIMessage(content="完成")])
+        graph = build_agent_graph(model, [tool])
+        final = asyncio.run(graph.ainvoke({"messages": [HumanMessage(content="测试重复")]}))
+
+        self.assertEqual(executed, ["repeat", "repeat"])
+        self.assertEqual([step["status"] for step in final["steps"]], ["ok", "ok", "error", "error"])
+        self.assertEqual(final["telemetry"]["tool_calls"], 2)
+        self.assertEqual(final["telemetry"]["termination_reason"], "loop_guard")
 
     def test_model_settings_are_forwarded(self):
         from config.setting import TIME_OUT

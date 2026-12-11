@@ -17,7 +17,7 @@ from langgraph.prebuilt import ToolNode
 
 from agent.context_manager import DEFAULT_CONTEXT_BUDGET, assemble_and_compact_messages
 from agent.harness import (
-    MAX_CONSECUTIVE_CALLS, ApprovalMode, add_model_usage, call_signature, needs_approval,
+    BUILTIN_RISKS, MAX_CONSECUTIVE_CALLS, ApprovalMode, add_model_usage, call_signature, needs_approval,
     new_telemetry, resolve_approval, tool_policy,
 )
 from agent.telemetry import current_trace_id, span
@@ -89,6 +89,11 @@ def _text(content) -> str:
         for item in content
         if isinstance(item, str) or (isinstance(item, dict) and item.get("type") == "text")
     )
+
+
+def _repeat_call(call: dict, previous: str | None, count: int) -> tuple[str, int]:
+    signature = call_signature(call)
+    return signature, count + 1 if signature == previous else 1
 
 
 def _publish_evidence(messages: list[ToolMessage], start_index: int) -> tuple[list, list]:
@@ -164,6 +169,10 @@ def build_agent_graph(
     bound_model = model.bind_tools(tools) if tools else model
     tool_node = ToolNode(tools, handle_tool_errors="工具执行失败。")
     policies = {tool.name: tool_policy(tool) for tool in tools}
+    read_only_tools = {
+        name for name, policy in policies.items()
+        if BUILTIN_RISKS.get(name) == "low" or policy["risk"] == "read"
+    }
     general_tools = [tool for tool in tools if tool.name != "knowledge_search"]
     if general_tools == tools:
         general_model, general_tool_node = bound_model, tool_node
@@ -322,66 +331,29 @@ def build_agent_graph(
             "planned_tools": {call["name"]: policies.get(call["name"]) for call in reply.tool_calls},
         }
 
-    async def call_tools(state: AgentState, config: RunnableConfig):
-        scope = _kb_scope(state, config)
-        batch = state.get("batch_messages", [])
-        message = state["messages"][-1]
-        call = message.tool_calls[len(batch)]
+    async def execute_tool(
+        state: AgentState, config: RunnableConfig, call: dict, policy: dict | None, error: str = "",
+    ) -> tuple[ToolMessage, dict]:
         name = call["name"]
-        signature = call_signature(call)
-        repeat_count = state.get("repeat_count", 0) + 1 if signature == state.get("repeat_signature") else 1
-        policy = state["planned_tools"].get(name)
-        current_policy = policies.get(name)
-        telemetry = dict(state["telemetry"])
-        if trace_id := current_trace_id():
-            telemetry["trace_id"] = trace_id
-        error = ""
-        if repeat_count > MAX_CONSECUTIVE_CALLS or telemetry["termination_reason"] == "loop_guard":
-            error = "重复工具调用已拦截。请根据已有结果回答，或说明缺少的依据。"
-            telemetry["termination_reason"] = "loop_guard"
-        elif name == "knowledge_search" and NO_KB_SCOPE in scope:
-            error = "当前会话禁止检索私有知识库。"
-        elif policy is None:
-            error = "此工具不可用。"
-        elif policy["approval_policy"] == "deny":
-            error = "工具调用已被审批策略拦截。"
-        else:
-            # The policy that created the interrupt is checkpointed. Reenter
-            # that same interrupt before applying any newly configured policy.
-            requested = needs_approval(state.get("approval_mode", "auto"), policy)
-            if requested:
-                decision = resolve_approval(call, policy)
-                telemetry["approvals_requested"] += 1
-                if decision.get("decision") == "edit" and isinstance(decision.get("edited_args"), dict):
-                    call = {**call, "args": decision["edited_args"]}
-                elif decision.get("decision") != "approve":
-                    reason = str(decision.get("reason") or "用户未批准此工具调用。")
-                    error = f"工具调用已被拒绝：{reason}"
-            if current_policy is None or current_policy != policy:
-                error = error or "工具配置在执行前发生变更，请重新发起请求。"
-
         writer = get_stream_writer()
         writer({"type": "status", "stage": "tool", "message": "正在调用工具"})
         identity = {"call_id": call["id"], "tool": name}
         writer({"type": "tool_start", **identity, "input": call["args"]})
         started = perf_counter()
-        scoped_config = {
-            **config,
-            "configurable": {**config.get("configurable", {}), "kb_scope": scope},
-        }
         trace_tool = name if policy is not None else "unknown"
         risk = policy["risk"] if policy is not None else "unknown"
         with span(f"sterlet.tool.{trace_tool}", tool=trace_tool, risk=risk) as tool_span:
             if error:
                 result = ToolMessage(content=error, name=name, tool_call_id=call["id"], status="error")
             else:
+                scope = config["configurable"]["kb_scope"]
                 active_tool_node = general_tool_node if NO_KB_SCOPE in scope else tool_node
+                message = state["messages"][-1]
                 single_call = message.model_copy(update={"tool_calls": [call]})
                 output = await active_tool_node.ainvoke(
-                    {**state, "messages": [*state["messages"][:-1], single_call]}, config=scoped_config,
+                    {**state, "messages": [*state["messages"][:-1], single_call]}, config=config,
                 )
                 result = output["messages"][0]
-                telemetry["tool_calls"] += 1
             status = "error" if result.status == "error" else "ok"
             tool_span.set_status(status)
         step = {
@@ -391,12 +363,94 @@ def build_agent_graph(
             "preview": _text(result.content)[:400],
         }
         writer({"type": "tool_end", **{key: val for key, val in step.items() if key != "input"}})
-        batch = [*batch, result]
+        return result, step
+
+    async def call_tools(state: AgentState, config: RunnableConfig):
+        scope = _kb_scope(state, config)
+        scoped_config = {
+            **config,
+            "configurable": {**config.get("configurable", {}), "kb_scope": scope},
+        }
+        batch = state.get("batch_messages", [])
+        calls = state["messages"][-1].tool_calls
+        planned_tools = state["planned_tools"]
+        approval_mode = state.get("approval_mode", "auto")
+        telemetry = dict(state["telemetry"])
+        if trace_id := current_trace_id():
+            telemetry["trace_id"] = trace_id
+
+        signature, repeat_count = state.get("repeat_signature"), state.get("repeat_count", 0)
+        parallel = not batch and len(calls) > 1 and telemetry["termination_reason"] != "loop_guard"
+        if parallel:
+            # Check the whole batch in model order before any tool can start.
+            for call in calls:
+                name = call["name"]
+                policy = planned_tools.get(name)
+                signature, repeat_count = _repeat_call(call, signature, repeat_count)
+                if (
+                    name not in read_only_tools or (name == "knowledge_search" and NO_KB_SCOPE in scope)
+                    or policy is None or policies.get(name) != policy or policy["approval_policy"] == "deny"
+                    or needs_approval(approval_mode, policy) or repeat_count > MAX_CONSECUTIVE_CALLS
+                ):
+                    parallel = False
+                    break
+
+        if parallel:
+            # Each task receives its own context. ToolNode also copies that
+            # context when it sends a synchronous tool to the thread pool.
+            tasks = [
+                asyncio.create_task(execute_tool(state, scoped_config, call, planned_tools[call["name"]]))
+                for call in calls
+            ]
+            try:
+                results = await asyncio.gather(*tasks)
+            except BaseException:
+                for task in tasks:
+                    task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
+                raise
+            batch = [result for result, _ in results]
+            steps = [step for _, step in results]
+            telemetry["tool_calls"] += len(results)
+        else:
+            call = calls[len(batch)]
+            name = call["name"]
+            signature, repeat_count = _repeat_call(call, state.get("repeat_signature"), state.get("repeat_count", 0))
+            policy = planned_tools.get(name)
+            error = ""
+            if repeat_count > MAX_CONSECUTIVE_CALLS or telemetry["termination_reason"] == "loop_guard":
+                error = "重复工具调用已拦截。请根据已有结果回答，或说明缺少的依据。"
+                telemetry["termination_reason"] = "loop_guard"
+            elif name == "knowledge_search" and NO_KB_SCOPE in scope:
+                error = "当前会话禁止检索私有知识库。"
+            elif policy is None:
+                error = "此工具不可用。"
+            elif policy["approval_policy"] == "deny":
+                error = "工具调用已被审批策略拦截。"
+            else:
+                # Reenter the checkpointed interrupt before applying changes
+                # to the policy that originally created it.
+                if needs_approval(approval_mode, policy):
+                    decision = resolve_approval(call, policy)
+                    telemetry["approvals_requested"] += 1
+                    if decision.get("decision") == "edit" and isinstance(decision.get("edited_args"), dict):
+                        call = {**call, "args": decision["edited_args"]}
+                    elif decision.get("decision") != "approve":
+                        reason = str(decision.get("reason") or "用户未批准此工具调用。")
+                        error = f"工具调用已被拒绝：{reason}"
+                if policies.get(name) != policy:
+                    error = error or "工具配置在执行前发生变更，请重新发起请求。"
+            result, step = await execute_tool(state, scoped_config, call, policy, error)
+            if not error:
+                telemetry["tool_calls"] += 1
+            batch = [*batch, result]
+            steps = [step]
+
         update = {
-            "batch_messages": batch, "steps": [*state.get("steps", []), step],
+            "batch_messages": batch, "steps": [*state.get("steps", []), *steps],
             "repeat_signature": signature, "repeat_count": repeat_count, "telemetry": telemetry,
         }
-        if len(batch) == len(message.tool_calls):
+        if len(batch) == len(calls):
             earlier = state.get("citations", [])
             citations, media = _publish_evidence(batch, len(earlier))
             update.update(
