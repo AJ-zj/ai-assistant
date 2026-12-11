@@ -4,7 +4,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 import httpx
 from langchain_core.documents import Document
@@ -80,6 +80,89 @@ class RerankerTest(unittest.TestCase):
             ranked = reranker.rerank_hits("annual leave policy", [hit], k=3)
             remote.assert_called_once_with("fake", "annual leave policy", ["员工年假政策"])
         self.assertEqual(ranked[0]["rerank_score"], 0.9)
+
+    def test_online_rerank_scores_each_unique_query_and_fuses_per_document(self):
+        primary = "team vacations calendar"
+        alternate = "on-call engineer lookup"
+        hits = [
+            {"sources": "calendar.md", "page_contents": "Vacation calendar"},
+            {"sources": "alerts.md", "page_contents": "On-call engineers"},
+        ]
+        documents = [hit["page_contents"] for hit in hits]
+        scores = {primary: [0.92, 0.05], alternate: [0.04, 0.87]}
+
+        with (
+            patch.dict(os.environ, {"SILICONFLOW_API_KEY": "fake", "MIN_RELEVANCE_SCORE": ""}),
+            patch.object(reranker, "_online_scores", side_effect=lambda key, q, docs: scores.get(q, [0.0, 0.0])) as remote,
+        ):
+            ranked = reranker.rerank_hits(
+                f" {primary} ", hits, k=2,
+                alternate_queries=["", f" {alternate} ", primary, " \t", alternate],
+            )
+
+        self.assertCountEqual(remote.call_args_list, [
+            call("fake", primary, documents), call("fake", alternate, documents),
+        ])
+        self.assertEqual([(hit["sources"], hit["rerank_score"]) for hit in ranked], [
+            ("calendar.md", 0.92), ("alerts.md", 0.87),
+        ])
+
+    def test_online_rerank_falls_back_when_one_query_fails(self):
+        primary = "annual leave policy"
+        alternate = "database snapshot"
+        hits = [
+            {"sources": "leave.md", "page_contents": primary},
+            {"sources": "snow.md", "page_contents": "snow"},
+        ]
+        documents = [hit["page_contents"] for hit in hits]
+
+        def online_scores(api_key, query, documents):
+            if query == alternate:
+                raise httpx.ReadTimeout("rerank timed out")
+            return [0.05, 0.99]
+
+        with (
+            patch.dict(os.environ, {"SILICONFLOW_API_KEY": "fake", "MIN_RELEVANCE_SCORE": ""}),
+            patch.object(reranker, "_online_scores", side_effect=online_scores) as remote,
+            patch.object(reranker, "_offline_scores", wraps=reranker._offline_scores) as local,
+            self.assertLogs(reranker.__name__, level="WARNING") as logs,
+        ):
+            ranked = reranker.rerank_hits(primary, hits, k=2, alternate_queries=[alternate])
+
+        self.assertCountEqual(remote.call_args_list, [
+            call("fake", primary, documents), call("fake", alternate, documents),
+        ])
+        local.assert_called_once_with([primary, alternate], documents)
+        self.assertIn("ReadTimeout", logs.output[0])
+        self.assertEqual([hit["sources"] for hit in ranked], ["leave.md"])
+
+    def test_online_rerank_uses_original_query_if_all_queries_are_blank(self):
+        hit = {"sources": "manual.md", "page_contents": "Onboarding"}
+        with (
+            patch.dict(os.environ, {"SILICONFLOW_API_KEY": "fake"}),
+            patch.object(reranker, "_online_scores", return_value=[0.9]) as remote,
+        ):
+            ranked = reranker.rerank_hits(" \t", [hit], k=1, alternate_queries=["", " \n"])
+
+        remote.assert_called_once_with("fake", " \t", ["Onboarding"])
+        self.assertEqual(ranked[0]["rerank_score"], 0.9)
+
+    def test_default_relevance_keeps_sparse_online_hit_and_filters_noise(self):
+        hits = [
+            {"sources": "onboarding.md", "page_contents": "Pick up your badge at reception"},
+            {"sources": "unrelated.md", "page_contents": "Holiday calendar", "relevance_score": 0.9},
+        ]
+        with (
+            patch.dict(os.environ, {"SILICONFLOW_API_KEY": "fake", "MIN_RELEVANCE_SCORE": ""}),
+            patch.object(reranker, "_online_scores", return_value=[0.12, 0.08]),
+        ):
+            ranked = reranker.rerank_hits("新员工在哪里领工牌", hits, k=2)
+            with patch.dict(os.environ, {"MIN_RELEVANCE_SCORE": "0.13"}):
+                self.assertEqual(reranker.rerank_hits("新员工在哪里领工牌", hits, k=2), [])
+
+        self.assertEqual([(hit["sources"], hit["relevance_score"]) for hit in ranked], [
+            ("onboarding.md", 0.12),
+        ])
 
     def test_search_sentinels_stay_within_scope_and_preserve_literal_names(self):
         search = KnowledgeSearch(kb_dir=self.root, online_rerank=False)

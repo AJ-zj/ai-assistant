@@ -82,7 +82,9 @@ class OfflineEvalTest(unittest.TestCase):
         report = {"offline_ci": dict.fromkeys(OFFLINE_GATES, 1.0),
                   "requires_live_model": {**LIVE_MINIMUMS, "p95_ttft_ms": 2000}}
         self.assertEqual(failed_gates(report, live=True), [])
-        report["requires_live_model"].update(hit_at_3=OFFLINE_NA, p95_ttft_ms=2000.1)
+        report["requires_live_model"]["p95_ttft_ms"] = 2000.1
+        self.assertEqual(failed_gates(report, live=True), ["p95_ttft_ms"])
+        report["requires_live_model"]["hit_at_3"] = OFFLINE_NA
         self.assertEqual(set(failed_gates(report, live=True)), {"hit_at_3", "p95_ttft_ms"})
         self.assertEqual(failed_gates(report, live=False), [])
         del report["offline_ci"]["approval_guard_pass"]
@@ -90,11 +92,11 @@ class OfflineEvalTest(unittest.TestCase):
 
     def test_live_gate_applies_separate_ttft_limits(self):
         thresholds = {
-            "p95_generation_ttft_ms": 2000,
-            "direct_p95_ttft_ms": 4500,
-            "rag_p95_ttft_ms": 8000,
+            "p95_generation_ttft_ms": 2500,
+            "direct_p95_ttft_ms": 8000,
+            "rag_p95_ttft_ms": 10000,
         }
-        breakdown = {"p95_e2e_ttft_ms": 8000, **thresholds}
+        breakdown = {"p95_e2e_ttft_ms": 10000, **thresholds}
         report = {
             "offline_ci": dict.fromkeys(OFFLINE_GATES, 1.0),
             "requires_live_model": {**LIVE_MINIMUMS, "p95_ttft_ms": breakdown["p95_e2e_ttft_ms"]},

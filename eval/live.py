@@ -8,6 +8,7 @@ import sys
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
+from statistics import median
 from tempfile import TemporaryDirectory
 from time import perf_counter
 
@@ -217,6 +218,10 @@ def _p95(values: list[float]) -> float | None:
     return sorted(values)[math.ceil(len(values) * 0.95) - 1] if values else None
 
 
+def _median(values: list[float]) -> float | None:
+    return median(values) if values else None
+
+
 def _summarize(rows: list[dict]) -> tuple[dict, dict]:
     scores, denominators = {}, {}
     for name in ("hit_at_3", "citation_accuracy", "refusal_accuracy", "faithfulness", "tool_routing_accuracy"):
@@ -231,16 +236,20 @@ def _summarize(rows: list[dict]) -> tuple[dict, dict]:
         if type(ttft) in (int, float):
             used_search = any(call["name"] == "knowledge_search" for call in row.get("tools", []))
             (rag_latencies if used_search else direct_latencies).append(ttft)
-    p95_ttft = _p95(direct_latencies + rag_latencies)
+    e2e_latencies = direct_latencies + rag_latencies
+    p95_ttft = _p95(e2e_latencies)
     if p95_ttft is None:
         raise ValueError("No live cases produced a TTFT measurement")
+    generation_latencies = [
+        row["generation_ttft_ms"] for row in rows if type(row.get("generation_ttft_ms")) in (int, float)
+    ]
     scores["p95_ttft_ms"] = p95_ttft
-    denominators["p95_ttft_ms"] = len(direct_latencies) + len(rag_latencies)
+    denominators["p95_ttft_ms"] = len(e2e_latencies)
     scores["latency_breakdown"] = {
         "p95_e2e_ttft_ms": p95_ttft,
-        "p95_generation_ttft_ms": _p95([
-            row["generation_ttft_ms"] for row in rows if type(row.get("generation_ttft_ms")) in (int, float)
-        ]),
+        "median_e2e_ttft_ms": _median(e2e_latencies),
+        "p95_generation_ttft_ms": _p95(generation_latencies),
+        "median_generation_ttft_ms": _median(generation_latencies),
         "p95_first_event_ms": _p95([
             row["first_event_ms"] for row in rows if type(row.get("first_event_ms")) in (int, float)
         ]),
@@ -253,7 +262,8 @@ def _summarize(rows: list[dict]) -> tuple[dict, dict]:
 
 async def _run(dataset: dict, root: Path, key: str) -> dict:
     from eval.run_eval import (
-        MAX_DIRECT_P95_TTFT_MS, MAX_P95_TTFT_MS, MAX_RAG_P95_TTFT_MS, _build_index, _fixture_mcp_tools,
+        MAX_DIRECT_P95_TTFT_MS, MAX_GENERATION_P95_TTFT_MS, MAX_RAG_P95_TTFT_MS,
+        _build_index, _fixture_mcp_tools,
     )
 
     cases = _cases(dataset)
@@ -295,7 +305,7 @@ async def _run(dataset: dict, root: Path, key: str) -> dict:
             "metric_sample_counts": denominators,
             "latency_breakdown": latency_breakdown,
             "latency_gate_thresholds_ms": {
-                "p95_generation_ttft_ms": MAX_P95_TTFT_MS,
+                "p95_generation_ttft_ms": MAX_GENERATION_P95_TTFT_MS,
                 "direct_p95_ttft_ms": MAX_DIRECT_P95_TTFT_MS,
                 "rag_p95_ttft_ms": MAX_RAG_P95_TTFT_MS,
             },

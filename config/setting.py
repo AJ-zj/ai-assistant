@@ -35,7 +35,7 @@ WORKSPACE_MEMORY_PATH = get_env("WORKSPACE_MEMORY_PATH") or DEFAULT_WORKSPACE_ME
 MEDIA_DIR = "./temp/medias"
 TIME_OUT = 60
 MAX_UPLOAD_FILE_BYTES = 50 * 1024 * 1024
-MIN_RELEVANCE_SCORE = 0.30
+MIN_RELEVANCE_SCORE = 0.10
 
 
 def relevance_threshold(override: float | None = None) -> float:

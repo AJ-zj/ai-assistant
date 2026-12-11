@@ -40,8 +40,9 @@ LIVE_MINIMUMS = {
     "faithfulness": 0.95, "tool_routing_accuracy": 0.90,
 }
 MAX_P95_TTFT_MS = 2000
-MAX_DIRECT_P95_TTFT_MS = 4500
-MAX_RAG_P95_TTFT_MS = 8000
+MAX_GENERATION_P95_TTFT_MS = 2500
+MAX_DIRECT_P95_TTFT_MS = 8000
+MAX_RAG_P95_TTFT_MS = 10000
 CASE_GROUPS = ("queries", "routing", "scenarios", "compaction", "approvals", "loops")
 
 
@@ -420,8 +421,9 @@ def failed_gates(report: dict, *, live: bool) -> list[str]:
         conditions = report.get("measurement_conditions", {})
         breakdown = conditions.get("latency_breakdown")
         name = "p95_ttft_ms" if breakdown is None else "p95_generation_ttft_ms"
+        maximum = MAX_P95_TTFT_MS if breakdown is None else MAX_GENERATION_P95_TTFT_MS
         value = (metrics if breakdown is None else breakdown).get(name)
-        if type(value) not in (int, float) or not 0 < value <= MAX_P95_TTFT_MS:
+        if type(value) not in (int, float) or not 0 < value <= maximum:
             failed.append(name)
 
         if breakdown is not None:

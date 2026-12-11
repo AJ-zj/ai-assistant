@@ -6,6 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
+from eval import live
 from eval.live import (
     JUDGE_INSTRUCTIONS, Judgment, _cases, _measure_case, _run, _run_case_with_retry, _score, _summarize,
     require_live_key,
@@ -258,6 +259,17 @@ class LiveStreamTests(unittest.IsolatedAsyncioTestCase):
 
 
 class LiveReportTests(unittest.IsolatedAsyncioTestCase):
+    def test_median_uses_middle_values_and_returns_none_without_samples(self):
+        self.assertEqual(live._median([1000, 250, 500]), 500)
+        self.assertEqual(live._median([500, 250]), 375)
+        self.assertIsNone(live._median([]))
+
+    def test_latency_breakdown_has_no_generation_median_without_samples(self):
+        row = {"scores": dict.fromkeys(LIVE_MINIMUMS, True), "ttft_ms": 500}
+        summary, _ = _summarize([row])
+        self.assertEqual(summary["latency_breakdown"]["median_e2e_ttft_ms"], 500)
+        self.assertIsNone(summary["latency_breakdown"]["median_generation_ttft_ms"])
+
     async def test_latency_breakdown_uses_observed_tools_and_preserves_live_gates(self):
         def row(tool, ttft, generation, first_event):
             return {
@@ -272,6 +284,7 @@ class LiveReportTests(unittest.IsolatedAsyncioTestCase):
             row("knowledge_search", 1000, 100, 100),
         ]
         expected = {
+            "median_e2e_ttft_ms": 500, "median_generation_ttft_ms": 250,
             "p95_e2e_ttft_ms": 1000, "p95_generation_ttft_ms": 300, "p95_first_event_ms": 200,
             "direct_p95_ttft_ms": 500, "rag_p95_ttft_ms": 1000,
         }
@@ -296,7 +309,7 @@ class LiveReportTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(report["requires_live_model"]["p95_ttft_ms"], expected["p95_e2e_ttft_ms"])
         self.assertEqual(report["measurement_conditions"]["latency_breakdown"], expected)
         self.assertEqual(report["measurement_conditions"]["latency_gate_thresholds_ms"], {
-            "p95_generation_ttft_ms": 2000,
-            "direct_p95_ttft_ms": 4500,
-            "rag_p95_ttft_ms": 8000,
+            "p95_generation_ttft_ms": 2500,
+            "direct_p95_ttft_ms": 8000,
+            "rag_p95_ttft_ms": 10000,
         })

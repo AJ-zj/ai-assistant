@@ -5,6 +5,7 @@ import math
 import re
 import unicodedata
 from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
 
 import httpx
 
@@ -95,6 +96,18 @@ def _online_scores(api_key: str, query: str, documents: list[str]) -> list[float
     return [scores[index] for index in range(len(documents))]
 
 
+def _online_multi_query_scores(api_key: str, queries: Sequence[str], documents: list[str]) -> list[float]:
+    cleaned = list(dict.fromkeys(q for part in queries if (q := part.strip())))
+    if not cleaned:
+        cleaned = [queries[0] if queries else ""]
+    if len(cleaned) == 1:
+        return _online_scores(api_key, cleaned[0], documents)
+
+    with ThreadPoolExecutor(max_workers=min(4, len(cleaned))) as executor:
+        per_query_scores = list(executor.map(lambda q: _online_scores(api_key, q, documents), cleaned))
+    return [max(col) for col in zip(*per_query_scores, strict=True)]
+
+
 def rerank_hits(
     query: str, hits: Sequence[dict], *, k: int, online: bool = True,
     alternate_queries: Sequence[str] = (), min_relevance: float | None = None,
@@ -114,7 +127,7 @@ def rerank_hits(
     scores = None
     if api_key:
         try:
-            scores = _online_scores(api_key, "\n".join(queries), documents)
+            scores = _online_multi_query_scores(api_key, queries, documents)
         except Exception as exc:
             _LOG.warning("在线精排不可用，使用离线精排（%s）", type(exc).__name__)
     local = scores is None
