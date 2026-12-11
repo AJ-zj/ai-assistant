@@ -8,7 +8,7 @@ from time import perf_counter
 from typing import NotRequired, TypedDict
 from urllib.parse import urlsplit
 
-from langchain_core.messages import AIMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import BaseTool
 from langgraph.config import get_stream_writer
@@ -28,6 +28,34 @@ from config.prompt import KB_SELECTION_PROMPT
 from db_server.knowledge_base_repository import kb_catalog_for_scope
 
 logger = logging.getLogger(__name__)
+
+# Guardrail B: phrases that claim knowledge-base content (or a failed retrieval)
+# even though knowledge_search has not run in this turn yet.
+KB_CLAIM_PATTERN = re.compile(
+    r"知识库中未检索到|未检索到相关依据|根据知识库|查阅.{0,20}知识库|需要检索相关"
+)
+GROUNDING_CORRECTION = (
+    "【系统纠偏】你刚才的草稿在未取得有效检索依据前作出了知识库结论，或使用了不存在的 [n] 引用编号。"
+    "当前存在可用私有知识库，请立即调用 knowledge_search 检索真实原文"
+    "（必要时用 queries 提供多角度检索，或传 kb_name=null 跨库检索）；"
+    "若确认无需检索，回答中严禁出现 [n] 引用标号，也不得声称已检索或未检索到知识库内容。"
+)
+
+
+def _invalid_citation_marks(answer: str, valid_indices: set[int]) -> list[int]:
+    """Citation numbers used in the answer that have no published source."""
+    return [
+        int(number) for number in re.findall(r"\[(\d+)\](?!\()", answer)
+        if int(number) not in valid_indices
+    ]
+
+
+def _strip_invalid_citation_marks(answer: str, valid_indices: set[int]) -> str:
+    return re.sub(
+        r"\[(\d+)\](?!\()",
+        lambda match: match.group(0) if int(match.group(1)) in valid_indices else "",
+        answer,
+    )
 
 
 class AgentState(TypedDict):
@@ -152,6 +180,8 @@ def build_agent_graph(
         scope = _kb_scope(state, config)
         general_only = NO_KB_SCOPE in scope
         active_model = general_model if general_only else bound_model
+        active_tools = general_tools if general_only else tools
+        visible = None
         if guarded:
             active_model = model
             instructions += "\n重复工具调用已被阻止。根据已有信息直接回答，必要时说明缺少哪些依据。"
@@ -190,11 +220,12 @@ def build_agent_graph(
             telemetry["context_compaction"] = compaction
             writer({"type": "context_compacted", **compaction})
 
-        with span("sterlet.llm", model=model_name) as llm_span:
+        async def run_model(model_messages: list):
+            """Invoke the model once, streaming draft tokens as they arrive."""
             reply = None
             saw_tool_calls = emitted_any = False
             if hasattr(active_model, "astream"):
-                async for chunk in active_model.astream(messages):
+                async for chunk in active_model.astream(model_messages):
                     if not saw_tool_calls and (getattr(chunk, "tool_call_chunks", None) or chunk.tool_calls):
                         saw_tool_calls = True
                         if emitted_any:
@@ -206,20 +237,75 @@ def build_agent_graph(
                         writer({"type": "token", "delta": delta, "answer": delta})
                     reply = chunk if reply is None else reply + chunk
             else:
-                reply = await active_model.ainvoke(messages)
+                reply = await active_model.ainvoke(model_messages)
                 if not reply.tool_calls and (delta := _text(reply.content)):
                     writer({"type": "status", "stage": "answering", "message": "正在输出回答"})
                     writer({"type": "token", "delta": delta, "answer": delta})
-            if reply is None or (not _text(reply.content) and not reply.tool_calls):
+                    emitted_any = True
+            return reply, emitted_any
+
+        with span("sterlet.llm", model=model_name) as llm_span:
+            # Guardrail A: transparently retry once when the provider returns an
+            # empty reply (no text and no tool calls).
+            for empty_attempt in range(2):
+                reply, emitted_any = await run_model(messages)
+                if reply is not None and (_text(reply.content) or reply.tool_calls):
+                    break
                 logger.warning(
-                    "Empty streamed reply (model=%s, llm_calls=%s)",
-                    model_name, telemetry["llm_calls"],
+                    "Empty streamed reply (model=%s, llm_calls=%s, attempt=%s)",
+                    model_name, telemetry["llm_calls"], empty_attempt + 1,
                 )
+                if not empty_attempt:
+                    if reply is not None:
+                        add_model_usage(telemetry, reply, compaction["after_tokens"])
+                    telemetry["llm_calls"] += 1
             if reply is None:
                 reply = AIMessage(content="")
             usage = add_model_usage(telemetry, reply, compaction["after_tokens"])
             for key, value in usage.items():
                 llm_span.set_attribute("usage_source" if key == "source" else key, value)
+
+        # Guardrail B: correct at most once per turn when the model answers with
+        # fabricated citation marks or knowledge-base claims without any retrieval.
+        valid_indices = {int(c["index"]) for c in state.get("citations", []) if c.get("index") is not None}
+        executed_tools = {step["tool"] for step in state.get("steps", [])}
+        has_kb_docs = (
+            not general_only
+            and any(kb.get("doc_count", 0) > 0 for kb in (visible or []))
+            and "knowledge_search" in {tool.name for tool in active_tools}
+        )
+        answer_text = _text(reply.content)
+        fabricated_marks = bool(_invalid_citation_marks(answer_text, valid_indices))
+        ungrounded_claim = (
+            has_kb_docs
+            and "knowledge_search" not in executed_tools
+            and bool(KB_CLAIM_PATTERN.search(answer_text))
+        )
+        if (fabricated_marks or ungrounded_claim) and not reply.tool_calls and not guarded \
+                and not telemetry.get("grounding_guard"):
+            telemetry["grounding_guard"] = True
+            if emitted_any:
+                writer({"type": "token_reset"})
+            telemetry["llm_calls"] += 1
+            with span("sterlet.llm", model=model_name) as llm_span:
+                # The correction message stays local: it must never enter the
+                # persistent history in state["messages"].
+                reply, emitted_any = await run_model([*messages, HumanMessage(content=GROUNDING_CORRECTION)])
+                if reply is not None:
+                    usage = add_model_usage(telemetry, reply, compaction["after_tokens"])
+                    for key, value in usage.items():
+                        llm_span.set_attribute("usage_source" if key == "source" else key, value)
+            if reply is None:
+                reply = AIMessage(content="")
+            elif not reply.tool_calls:
+                reply_text = _text(reply.content)
+                cleaned = _strip_invalid_citation_marks(reply_text, valid_indices)
+                if cleaned != reply_text:
+                    if emitted_any:
+                        writer({"type": "token_reset"})
+                    reply = AIMessage(content=cleaned)
+                    writer({"type": "status", "stage": "answering", "message": "正在输出回答"})
+                    writer({"type": "token", "delta": cleaned, "answer": cleaned})
         if guarded and reply.tool_calls:
             answer = "重复工具调用已停止，无法继续核实所需信息。"
             writer({"type": "status", "stage": "answering", "message": "正在输出回答"})

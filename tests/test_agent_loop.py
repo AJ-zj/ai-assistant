@@ -289,6 +289,106 @@ class AgentLoopTest(unittest.TestCase):
             any(isinstance(m, ToolMessage) for m in result["messages"])
         )
 
+    def test_empty_stream_reply_is_retried_once_transparently(self):
+        model = ScriptedModel([AIMessage(content=""), AIMessage(content="第二次的回答")])
+        graph = build_agent_graph(model, make_tools())
+
+        async def stream_events():
+            return [event async for event in graph.astream(
+                {"messages": [HumanMessage(content="测试空流重试")]}, stream_mode=["custom", "values"],
+            )]
+
+        events = asyncio.run(stream_events())
+        custom = [event for mode, event in events if mode == "custom"]
+        final = [event for mode, event in events if mode == "values"][-1]
+        self.assertEqual(custom, [
+            {"type": "status", "stage": "answering", "message": "正在输出回答"},
+            {"type": "token", "delta": "第二次的回答", "answer": "第二次的回答"},
+        ])
+        self.assertEqual(final["messages"][-1].content, "第二次的回答")
+        self.assertEqual(len(model.seen_messages), 2)
+        self.assertEqual(final["telemetry"]["llm_calls"], 2)
+
+    def test_ungrounded_kb_answer_is_corrected_into_real_retrieval(self):
+        def search(query: str):
+            return "[1] 知识库：制度库｜来源：手册.md\n内容：员工可申请年假。", {
+                "citations": [{"index": 1, "kb_name": "制度库", "source": "手册.md",
+                               "snippet": "员工可申请年假。"}],
+            }
+
+        knowledge_tool = StructuredTool.from_function(
+            search, name="knowledge_search", description="检索私有知识库",
+            response_format="content_and_artifact",
+        )
+        search_call = {
+            "name": "knowledge_search", "args": {"query": "年假"}, "id": "search-1", "type": "tool_call",
+        }
+        model = ScriptedModel([
+            AIMessage(content="根据知识库，员工可以申请年假 [1]。"),
+            AIMessage(content="", tool_calls=[search_call]),
+            AIMessage(content="员工可以申请年假 [1]。"),
+        ])
+        graph = build_agent_graph(model, [knowledge_tool])
+
+        async def stream_events():
+            return [event async for event in graph.astream(
+                {
+                    "messages": [HumanMessage(content="年假怎么请？")],
+                    "kb_catalog": [{"kb_name": "制度库", "kb_info": "内部制度", "doc_count": 3}],
+                },
+                stream_mode=["custom", "values"],
+            )]
+
+        events = asyncio.run(stream_events())
+        custom = [event for mode, event in events if mode == "custom"]
+        final = [event for mode, event in events if mode == "values"][-1]
+        self.assertEqual([event["type"] for event in custom], [
+            "status", "token", "token_reset", "status", "tool_start", "tool_end",
+            "citations", "status", "token",
+        ])
+        self.assertEqual(custom[3]["stage"], "tool")
+        self.assertEqual(
+            [event["delta"] for event in custom if event["type"] == "token"],
+            ["根据知识库，员工可以申请年假 [1]。", "员工可以申请年假 [1]。"],
+        )
+        # The turn ends with a real citation; the correction message never
+        # enters the persistent history.
+        self.assertEqual(final["messages"][-1].content, "员工可以申请年假 [1]。")
+        self.assertEqual([c["index"] for c in final["citations"]], [1])
+        self.assertEqual(
+            [m.content for m in final["messages"] if isinstance(m, HumanMessage)],
+            ["年假怎么请？"],
+        )
+        self.assertEqual(len(model.seen_messages), 3)
+        self.assertIn("knowledge_search", model.seen_messages[1][-1].content)
+        self.assertEqual(final["telemetry"]["llm_calls"], 3)
+        self.assertTrue(final["telemetry"]["grounding_guard"])
+
+    def test_plain_greeting_with_kbs_still_calls_model_once(self):
+        def search(query: str):
+            return "无结果", {"citations": []}
+
+        knowledge_tool = StructuredTool.from_function(
+            search, name="knowledge_search", description="检索私有知识库",
+            response_format="content_and_artifact",
+        )
+        model = ScriptedModel([AIMessage(content="直接回答")])
+        graph = build_agent_graph(model, [knowledge_tool])
+
+        async def stream_events():
+            return [event async for event in graph.astream(
+                {
+                    "messages": [HumanMessage(content="你好")],
+                    "kb_catalog": [{"kb_name": "制度库", "kb_info": "内部制度", "doc_count": 3}],
+                },
+                stream_mode="custom",
+            )]
+
+        events = asyncio.run(stream_events())
+        self.assertEqual([event["type"] for event in events], ["status", "token"])
+        self.assertEqual(len(model.seen_messages), 1)
+        self.assertEqual(model.seen_messages[0][-1].content, "你好")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

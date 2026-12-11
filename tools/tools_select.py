@@ -76,12 +76,22 @@ code_interpreter_tool = StructuredTool.from_function(
     handle_tool_error=True, handle_validation_error=True,
 )
 knowledge_search_tool = StructuredTool.from_function(
-    func=knowledge_func, name="knowledge_search", description="检索会话范围内的私有知识库证据",
+    func=knowledge_func, name="knowledge_search",
+    description=(
+        "检索会话范围内私有知识库的原文证据。凡涉及制度、流程、手册、值班、排班、账号、报销、假期、"
+        "故障、告警、维护日或任何不确定的企业内部事实时，必须先调用本工具取得真实依据，"
+        "禁止凭知识库目录简介直接回答或编造引用编号。多主题问题可用 queries 传入多个检索角度，"
+        "跨库或不确定具体库时传 kb_name=null"
+    ),
     args_schema=KnowledgeSearchInput, response_format="content_and_artifact",
     handle_tool_error=True, handle_validation_error=True,
 )
 get_time_tool = StructuredTool.from_function(
-    func=get_time.run, name="get_time", description="获取服务器当地时间、星期和时区",
+    func=get_time.run, name="get_time",
+    description=(
+        "仅用于获取当前系统实时日期、时间、星期和时区。不能用于值班排班、假期日历、发布窗口等"
+        "企业内部制度问题（此类问题必须先调用 knowledge_search 检索）"
+    ),
     args_schema=GetTimeInput,
 )
 
