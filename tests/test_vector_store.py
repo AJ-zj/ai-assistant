@@ -479,6 +479,53 @@ class VectorStoreTest(unittest.TestCase):
             for before, after in zip(chunks, chunks[1:])
         ))
 
+    def test_academic_pdf_cleaning_and_sentence_aligned_overlap(self):
+        from knowledgebase_server.loader.load import _clean_pdf_block
+
+        self.assertEqual(
+            _clean_pdf_block("dif\ufb01-\nculties in electro-\nchemical models"),
+            "difficulties in electrochemical models",
+        )
+        pdf = self.root / "paper.pdf"
+        with pymupdf.open() as document:
+            for pno in range(1, 4):
+                page = document.new_page()
+                page.insert_text((40, 24), "Article https://doi.org/10.1000/test")
+                if pno == 1:
+                    body = (
+                        "Accurate state-of-health (SOH) estimation is criti-\n"
+                        "cal for reliable lithium-\nion batteries (e.g. Fig. 1). How-\n"
+                        "ever, difficulties remain in electro-\nchemical models\n"
+                        "and in fields such as"
+                    )
+                elif pno == 2:
+                    body = (
+                        "energy storage systems for secondary reuse. The method achieves "
+                        "99.5% precision under realistic conditions."
+                    )
+                else:
+                    body = "Finally, transfer experiments verify robustness across datasets."
+                page.insert_text((40, 120), body)
+                page.insert_text((40, 805), f"Journal Footer | {pno}")
+            document.save(pdf)
+
+        pages = data_loader.load_file(pdf)
+        self.assertEqual(len(pages), 3)
+        self.assertIn("critical for reliable lithium-ion batteries", pages[0].page_content)
+        self.assertIn("difficulties remain in electrochemical models", pages[0].page_content)
+        self.assertNotIn("Journal Footer", pages[1].page_content)
+        self.assertNotIn("doi.org", pages[2].page_content)
+
+        chunks = split_documents(pages, chunk_size=140, overlap=24)
+        self.assertTrue(all(0 < len(c.page_content) <= 140 for c in chunks))
+        # Page 1 incomplete ending should carry seamlessly onto page 2 instead of dangling mid-sentence.
+        self.assertTrue(any("such as energy storage systems" in c.page_content for c in chunks))
+        # Overlap must never begin a chunk with a chopped suffix fragment inside "critical" or "conditions".
+        for before, after in zip(chunks, chunks[1:]):
+            self.assertFalse(after.page_content.startswith(("cal ", "es ", "nd ", "ts ", "el ")))
+            if before.metadata["page"] == after.metadata["page"]:
+                self.assertIn(before.page_content[-24:], after.page_content)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
