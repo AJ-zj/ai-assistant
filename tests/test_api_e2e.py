@@ -97,11 +97,15 @@ class APITest(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertTrue(response.headers["content-type"].startswith("text/html"))
         self.assertIn("Sterlet AI", response.text)
-        self.assertIn("/static/styles.css", response.text)
-        self.assertIn("/static/app.js", response.text)
+        self.assertIn("/static/styles.css?v=", response.text)
+        self.assertIn("/static/app.js?v=", response.text)
+        self.assertIn('<script type="importmap">', response.text)
+        self.assertIn('"/static/auth.js":"/static/auth.js?v=', response.text)
         self.assertIn('id="approval-mode"', response.text)
         self.assertIn('id="harness-view"', response.text)
+        self.assertEqual(response.headers["cache-control"], "no-cache")
         self.assertIn("default-src 'self'", response.headers["content-security-policy"])
+        self.assertIn("script-src 'self' 'sha256-", response.headers["content-security-policy"])
         self.assertEqual(self.client.get("/api").json(), {"message": "AI知识库服务运行成功 ✅"})
         for filename, media_type in (
             ("index.html", "text/html"),
@@ -110,7 +114,9 @@ class APITest(unittest.TestCase):
             ("knowledge.css", "text/css"),
             ("harness.css", "text/css"),
             ("app.js", "javascript"),
+            ("auth.js", "javascript"),
             ("chat.js", "javascript"),
+            ("chat-export.js", "javascript"),
             ("knowledge.js", "javascript"),
             ("harness.js", "javascript"),
             ("markdown.js", "javascript"),
@@ -119,7 +125,14 @@ class APITest(unittest.TestCase):
                 asset = self.client.get(f"/static/{filename}")
                 self.assertEqual(asset.status_code, 200, asset.text)
                 self.assertIn(media_type, asset.headers["content-type"])
+                self.assertEqual(asset.headers["cache-control"], "no-cache")
+                self.assertEqual(asset.headers["x-content-type-options"], "nosniff")
                 self.assertTrue(asset.content)
+        etag = self.client.get("/static/auth.js").headers.get("etag")
+        self.assertTrue(etag)
+        not_modified = self.client.get("/static/auth.js", headers={"If-None-Match": etag})
+        self.assertEqual(not_modified.status_code, 304)
+        self.assertEqual(not_modified.headers["cache-control"], "no-cache")
         self.assertEqual(self.client.get("/static/does-not-exist.js").status_code, 404)
 
     def test_model_warning_at_startup_and_in_authenticated_status(self):

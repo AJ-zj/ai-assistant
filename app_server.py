@@ -1,5 +1,9 @@
+import base64
+import hashlib
+import json
 import logging
 import os
+import re
 import shutil
 import sqlite3
 from contextlib import asynccontextmanager
@@ -16,7 +20,7 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from agent.harness import harness_status
@@ -48,6 +52,54 @@ from utils.http_origin import require_same_origin
 
 logger = logging.getLogger(__name__)
 WEBUI_DIR = Path(__file__).resolve().parent / "webui" / "static"
+_ASSET_VERSION_CACHE: dict[str, tuple[int, int, str]] = {}
+_STATIC_REF_RE = re.compile(r"/static/([A-Za-z0-9._-]+\.(?:css|js))")
+
+
+class _RevalidatingStaticFiles(StaticFiles):
+    def file_response(self, *args, **kwargs):
+        response = super().file_response(*args, **kwargs)
+        response.headers.setdefault("Cache-Control", "no-cache")
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        return response
+
+
+def _asset_version(path: Path) -> str:
+    stat = path.stat()
+    cached = _ASSET_VERSION_CACHE.get(path.name)
+    if cached and cached[0] == stat.st_mtime_ns and cached[1] == stat.st_size:
+        return cached[2]
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()[:12]
+    _ASSET_VERSION_CACHE[path.name] = (stat.st_mtime_ns, stat.st_size, digest)
+    return digest
+
+
+def _render_webui_html() -> tuple[str, str]:
+    html = (WEBUI_DIR / "index.html").read_text(encoding="utf-8")
+
+    def _versioned(match: re.Match[str]) -> str:
+        asset = WEBUI_DIR / match.group(1)
+        return f"/static/{match.group(1)}?v={_asset_version(asset)}" if asset.is_file() else match.group(0)
+
+    html = _STATIC_REF_RE.sub(_versioned, html)
+    imports = {
+        f"/static/{path.name}": f"/static/{path.name}?v={_asset_version(path)}"
+        for path in sorted(WEBUI_DIR.glob("*.js"))
+    }
+    import_map_json = json.dumps({"imports": imports}, separators=(",", ":"), sort_keys=True).replace("<", "\\u003c")
+    script_hash = base64.b64encode(hashlib.sha256(import_map_json.encode("utf-8")).digest()).decode("ascii")
+    import_map_tag = f'  <script type="importmap">{import_map_json}</script>\n'
+    module_tag = '  <script type="module"'
+    if module_tag in html:
+        html = html.replace(module_tag, import_map_tag + module_tag, 1)
+    else:
+        html = html.replace("</head>", import_map_tag + "</head>", 1)
+    csp = (
+        f"default-src 'self'; script-src 'self' 'sha256-{script_hash}'; "
+        "base-uri 'none'; form-action 'self'; frame-ancestors 'none'; "
+        "object-src 'none'; img-src 'self' data: blob:"
+    )
+    return html, csp
 
 
 @asynccontextmanager
@@ -126,20 +178,18 @@ def chart_file(filename: str):
     })
 
 
-app.mount("/static", StaticFiles(directory=WEBUI_DIR, check_dir=False), name="static")
+app.mount("/static", _RevalidatingStaticFiles(directory=WEBUI_DIR, check_dir=False), name="static")
 
 
-@app.get("/", response_class=FileResponse, include_in_schema=False)
+@app.get("/", response_class=HTMLResponse, include_in_schema=False)
 async def root():
-    return FileResponse(
-        WEBUI_DIR / "index.html",
-        media_type="text/html",
+    html, csp = _render_webui_html()
+    return HTMLResponse(
+        content=html,
         headers={
-            "Content-Security-Policy": (
-                "default-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; "
-                "object-src 'none'; img-src 'self' data: blob:"
-            ),
+            "Content-Security-Policy": csp,
             "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "no-cache",
         },
     )
 
