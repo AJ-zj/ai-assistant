@@ -46,6 +46,15 @@ function notify(message, type = "info") {
   setTimeout(() => toast.remove(), 4200);
 }
 
+async function copyText(value, success = "已复制到剪贴板", feedback = notify) {
+  try {
+    await navigator.clipboard.writeText(value);
+    feedback(success, "success");
+  } catch {
+    feedback("复制失败，请手动选中文字", "error");
+  }
+}
+
 let dialogCounter = 0;
 
 function openDialog({ title, content, className = "", closeLabel = "关闭" }) {
@@ -198,7 +207,7 @@ function formatTokenUsage(usage) {
   return "";
 }
 
-const shared = { api, el, icon, openDialog, notify, formatTokenUsage };
+const shared = { api, el, icon, openDialog, notify, formatTokenUsage, copyText };
 const chat = initChat({
   ...shared,
   accountFetch,
@@ -209,7 +218,7 @@ const chat = initChat({
 const knowledge = initKnowledge({
   ...shared,
   onChanged: () => {
-    void refreshStatus();
+    void refreshStatus(true);
     void refreshScope();
   },
 });
@@ -220,12 +229,14 @@ for (const name of Object.keys(views)) {
 }
 byId("welcome-knowledge").addEventListener("click", () => showView("knowledge"));
 
+let scopeRequest = 0;
 async function refreshScope() {
+  const request = ++scopeRequest;
   try {
     const data = await api("/knowledgebase/list_kbs");
-    chat.setKnowledgeBases(data.knowledgebases ?? []);
+    if (request === scopeRequest) chat.setKnowledgeBases(data.knowledgebases ?? []);
   } catch {
-    notify("暂时无法读取知识库列表。", "error");
+    if (request === scopeRequest) notify("暂时无法读取知识库列表。", "error");
   }
 }
 

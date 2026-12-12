@@ -1,8 +1,14 @@
 /* Keep the credential in this page's memory, including during streamed responses. */
-let accessToken;
+let accessToken, user;
+
+export function currentUserId() {
+  return user?.user_id;
+}
 
 function resetSession() {
-  accessToken = undefined;
+  accessToken = user = undefined;
+  byId("account-members").hidden = true;
+  byId("account-panel").hidden = true;
   document.getElementById("workspace").hidden = true;
   location.reload();
 }
@@ -22,12 +28,140 @@ const post = data => ({
   method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(data),
 });
 
-export function initAccount({api, el, openDialog, notify}) {
+const dateTime = new Intl.DateTimeFormat("zh-CN", {dateStyle: "medium", timeStyle: "medium"});
+function localTime(value) {
+  const date = new Date(value);
+  return value && !Number.isNaN(date.valueOf()) ? dateTime.format(date) : "—";
+}
+
+function showMembers({api, openDialog, copyText}) {
+  const content = byId("members-template").content.firstElementChild.cloneNode(true);
+  const generate = content.querySelector(".invite-create");
+  const result = content.querySelector(".invite-result");
+  const code = result.querySelector(".invite-code");
+  const feedback = content.querySelector(".invite-feedback");
+  function inviteFeedback(message, type) {
+    feedback.textContent = message;
+    feedback.classList.toggle("account-error", type === "error");
+  }
+  generate.addEventListener("click", async () => {
+    generate.disabled = true;
+    result.hidden = true;
+    inviteFeedback("正在生成…");
+    try {
+      const invite = await api("/api/auth/invites", {method: "POST"});
+      code.textContent = invite.code;
+      result.querySelector(".invite-expiry").textContent = `有效期至 ${localTime(invite.expires_at)}`;
+      result.hidden = false;
+      inviteFeedback("");
+    } catch (e) { inviteFeedback(e.message, "error"); }
+    finally { generate.disabled = false; }
+  });
+  result.querySelector(".invite-copy").addEventListener("click", () =>
+    copyText(code.textContent, "已复制邀请码", inviteFeedback));
+
+  const form = content.querySelector("form");
+  const username = form.querySelector("#member-username");
+  const password = form.querySelector("#member-password");
+  const create = form.querySelector("button");
+  const output = form.querySelector(".member-result");
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (create.disabled) return;
+    create.disabled = true;
+    output.classList.remove("account-error");
+    output.textContent = "正在创建…";
+    try {
+      const account = await api("/api/auth/users", post({username: username.value.trim(), password: password.value}));
+      form.reset();
+      output.textContent = `已创建成员 ${account.username}（${account.role}）\n用户 ID · ${account.user_id}`;
+    } catch (e) {
+      output.classList.add("account-error");
+      output.textContent = e.status === 422 ? "用户名不能包含空格或控制字符，密码至少需要 8 个字符。" : e.message;
+    } finally { create.disabled = false; }
+  });
+  openDialog({title: "成员与邀请", content});
+}
+
+const auditActions = {
+  login: "登录", logout: "退出", register: "创建账号", invite_create: "生成邀请码",
+  api_key_create: "创建 API Key", api_key_revoke: "吊销 API Key",
+  create_kb: "创建知识库", upload_docs: "上传文档", delete_docs: "删除文档", delete_kb: "删除知识库",
+  rebuild_kb: "重建索引", acl_update: "更新文档权限", search_kb: "检索知识库", connector_sync: "目录同步",
+  chat_turn: "对话", chat_approve: "工具审批", session_delete: "删除会话",
+  memory_delete: "删除记忆", mcp_delete: "删除 MCP 服务",
+};
+
+function showAudit({api, el, openDialog}) {
+  const content = byId("audit-template").content.firstElementChild.cloneNode(true);
+  const action = content.querySelector("#audit-action");
+  const refresh = content.querySelector(".audit-refresh");
+  const list = content.querySelector(".audit-list");
+  const prev = content.querySelector(".audit-prev");
+  const next = content.querySelector(".audit-next");
+  const page = content.querySelector('[role="status"]');
+  const limit = 20;
+  let offset = 0;
+  for (const [value, label] of Object.entries(auditActions)) {
+    action.add(new Option(`${label} · ${value}`, value));
+  }
+
+  function logRow(item) {
+    const row = el("div", "account-log");
+    const tone = item.status === "success" ? "success" : item.status === "failure" ? "danger" : "warning";
+    const resource = [item.resource_type, item.resource_id].filter(Boolean).join("/");
+    row.append(el("span", "badge audit-action", item.action),
+      el("span", `badge badge-${tone}`, item.status),
+      el("time", "", localTime(item.created_at)),
+      el("small", "", `资源 · ${resource || "—"}`),
+      el("small", "", `用户 ID · ${item.user_id || "匿名"}`));
+    return row;
+  }
+
+  async function load(start) {
+    const params = new URLSearchParams({limit, offset: start});
+    if (action.value) params.set("action", action.value);
+    action.disabled = refresh.disabled = prev.disabled = next.disabled = true;
+    page.textContent = "正在读取…";
+    list.setAttribute("aria-busy", "true");
+    try {
+      const {logs} = await api(`/api/audit/logs?${params}`);
+      // There is no total count. Keep a full last page visible if the next page is empty.
+      if (start > offset && !logs.length) {
+        page.textContent = `第 ${offset / limit + 1} 页 · 已到末尾`;
+        return;
+      }
+      offset = start;
+      list.replaceChildren(...logs.map(logRow));
+      if (!logs.length) list.textContent = offset ? "已到末尾，请返回上一页。" : "暂无审计记录。";
+      page.textContent = `第 ${offset / limit + 1} 页 · ${logs.length} 条`;
+      next.disabled = logs.length < limit;
+    } catch (e) {
+      list.replaceChildren(el("p", "account-error", e.message));
+      page.textContent = "读取失败";
+      offset = start;
+    } finally {
+      list.removeAttribute("aria-busy");
+      list.scrollTop = 0;
+      action.disabled = refresh.disabled = false;
+      prev.disabled = offset === 0;
+    }
+  }
+  action.addEventListener("change", () => load(0));
+  refresh.addEventListener("click", () => load(offset));
+  prev.addEventListener("click", () => load(offset - limit));
+  next.addEventListener("click", () => load(offset + limit));
+  openDialog({title: "最近审计日志", content, className: "audit-dialog"});
+  void load(0);
+}
+
+export function initAccount(shared) {
+  const {api, el, openDialog, notify} = shared;
   const dialog = byId("auth-dialog");
   const error = byId("auth-error");
   const submit = byId("auth-submit");
   const switchMode = byId("auth-switch");
-  let status, register, user;
+  let status, register;
   let ready;
 
   function renderForm() {
@@ -64,6 +198,7 @@ export function initAccount({api, el, openDialog, notify}) {
       byId("auth-form").reset();
       byId("account-name").textContent = user.username;
       byId("account-role").textContent = user.role === "admin" ? "管理员" : "普通用户";
+      byId("account-members").hidden = user.role !== "admin";
       byId("account-panel").hidden = false;
       dialog.close();
       ready();
@@ -133,27 +268,17 @@ export function initAccount({api, el, openDialog, notify}) {
     void refresh().catch(e => notify(e.message, "error"));
   });
 
-  byId("account-audit").addEventListener("click", async () => {
-    const content = el("div", "account-stack");
-    content.textContent = "正在读取…";
-    openDialog({title: "最近审计日志", content});
-    try {
-      const {logs} = await api("/api/audit/logs");
-      content.replaceChildren();
-      for (const item of logs) {
-        const row = el("div", "account-log");
-        row.append(el("strong", "", item.action),
-          el("span", "badge", item.status),
-          el("small", "", [item.created_at, item.user_id, item.resource_id].filter(Boolean).join(" · ")));
-        content.append(row);
-      }
-      if (!logs.length) content.textContent = "暂无审计记录。";
-    } catch (e) { content.textContent = e.message; }
+  byId("account-members").addEventListener("click", () => {
+    if (user?.role === "admin") showMembers(shared);
   });
+  byId("account-audit").addEventListener("click", () => showAudit(shared));
 
   return async function start() {
     status = await api("/api/status");
-    if (!status.auth_required) return;
+    if (!status.auth_required) {
+      user = await api("/api/auth/me");
+      return;
+    }
     register = !status.has_users;
     renderForm();
     dialog.showModal();

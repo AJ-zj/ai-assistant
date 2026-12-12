@@ -1,7 +1,14 @@
+import { currentUserId } from "./auth.js";
+
 const FILE_TYPES = ".pdf,.txt,.md,.csv,.docx,.xlsx,.xls";
 const MAX_FILE_SIZE = 50 * 1024 ** 2;
 const MAX_FILES = 20;
 const PAGE_SIZE = 10;
+const CHUNK_PRESETS = [
+  { label: "标准中文", size: 400, overlap: 60 },
+  { label: "论文 / 英文长文档", size: 800, overlap: 120 },
+  { label: "精细条款", size: 250, overlap: 40 },
+];
 const scoreMetrics = [
   ["score", "综合得分"],
   ["vector_score", "向量得分"],
@@ -23,9 +30,9 @@ function formatSize(bytes) {
   return `${bytes ?? 0} B`;
 }
 
-function jsonBody(value) {
+function jsonBody(value, method = "POST") {
   return {
-    method: "POST",
+    method,
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(value),
   };
@@ -33,6 +40,31 @@ function jsonBody(value) {
 
 function knowledgePath(name) {
   return `/knowledgebase/${encodeURIComponent(name)}`;
+}
+
+export function readAcl(raw) {
+  // Malformed historical permissions must never appear public.
+  try {
+    const ids = JSON.parse(raw);
+    if (!Array.isArray(ids) || !ids.every(id => typeof id === "string" && id.trim())) return null;
+    return [...new Set(ids)];
+  } catch {
+    return null;
+  }
+}
+
+export function parseAclInput(value) {
+  const users = [...new Set(value.split(/[,，\r\n]/).map(id => id.trim()).filter(Boolean))];
+  let error = "";
+  if (value.trim() && !users.length) error = "请输入有效的 user_id，或清空输入框。";
+  if (users.length > 1000 || users.some(id => id.length > 128)) {
+    error = "最多指定 1000 位成员，每个 user_id 不超过 128 个字符。";
+  }
+  return { users, error };
+}
+
+function setFormDisabled(form, disabled) {
+  for (const control of form.elements) control.disabled = disabled;
 }
 
 export function pageLabel({ page, sheet }) {
@@ -230,17 +262,103 @@ export function initKnowledge({ api, el, icon, openDialog, notify, onChanged }) 
     title.tabIndex = -1;
     const description = el("p", "kb-muted");
     const metadata = el("p", "kb-muted kb-meta");
-    heading.append(title, description, metadata);
-
     const documentPanel = panel("文档", "查看入库记录，也可以逐段核对文档切片。");
     const documents = el("div");
     documentPanel.append(documents);
     const context = { name: book.kb_name, description, metadata, documents, documentRequest: 0 };
     selected = context;
     updateBookHeader(context, book);
-    workspace.replaceChildren(back, heading, uploadPanel(context), documentPanel, retrievalPanel(context));
+    const toolbar = el("div", "kb-toolbar");
+    const result = status();
+    result.id = "kb-rebuild-result";
+    toolbar.append(back, bookActions(context, result));
+    heading.append(toolbar, title, description, metadata, result);
+    workspace.replaceChildren(heading, uploadPanel(context), syncPanel(context), documentPanel, retrievalPanel(context));
     title.focus({ preventScroll: true });
     void loadDocuments(context);
+  }
+
+  function actionDialog({ title, trigger, submit, content, focus, run }) {
+    const form = el("form", "kb-dialog-form");
+    const message = status("", "kb-error");
+    const actions = el("div", "kb-dialog-actions");
+    const cancel = button("取消");
+    submit.type = "submit";
+    actions.append(cancel, submit);
+    form.append(...content, message, actions);
+    const modal = openDialog({ title, content: form });
+    cancel.addEventListener("click", modal.close);
+    (focus ?? cancel).focus();
+    form.addEventListener("submit", async event => {
+      event.preventDefault();
+      if (submit.disabled) return;
+      trigger.disabled = true;
+      setFormDisabled(form, true);
+      const label = [...submit.childNodes];
+      submit.textContent = "正在处理…";
+      message.textContent = "";
+      try {
+        await run();
+        modal.close();
+      } catch (error) {
+        if (modal.dialog.open) message.textContent = error.message;
+        else notify(error.message, "error");
+      } finally {
+        trigger.disabled = false;
+        setFormDisabled(form, false);
+        submit.replaceChildren(...label);
+        if (modal.dialog.open) (focus ?? cancel).focus();
+        else if (!view.hidden && document.activeElement === document.body) {
+          const target = trigger.isConnected ? trigger : workspace.querySelector(".kb-back") ?? create;
+          target.focus({ preventScroll: true });
+        }
+      }
+    });
+  }
+
+  function bookActions(context, result) {
+    const actions = el("div", "kb-book-actions");
+    const rebuild = button("重建索引", "layers");
+    rebuild.id = "kb-rebuild";
+    rebuild.addEventListener("click", () => actionDialog({
+      title: "重建索引",
+      trigger: rebuild,
+      submit: button("确认重建", null, "btn btn-primary"),
+      content: [el("p", "", `将从「${context.name}」已保存的原件重新切片并重建向量索引，保留各文档的访问权限与切片参数。缺少原件的文档将清空旧切片。`)],
+      async run() {
+        result.textContent = "";
+        const { document_count, missing } = await api(`${knowledgePath(context.name)}/rebuild`, { method: "POST" });
+        result.textContent = `重建完成，共 ${document_count} 个文档`;
+        if (missing.length) {
+          result.append(el("span", "kb-error", `。缺失 ${missing.length} 份原件，请重新上传「${missing.join("」「")}」。`));
+        }
+        if (selected !== context || view.hidden) notify(result.textContent);
+        await updateLibrary(context);
+      },
+    }));
+    const remove = button("删除知识库", "trash", "btn kb-remove");
+    remove.id = "kb-delete";
+    remove.addEventListener("click", () => actionDialog({
+      title: "删除知识库",
+      trigger: remove,
+      submit: button("确认删除", null, "btn btn-danger"),
+      content: [
+        el("p", "", `确定删除知识库「${context.name}」吗？`),
+        el("p", "kb-error", "此操作将永久删除该库下所有文档、原件与索引，无法撤销。"),
+      ],
+      async run() {
+        const query = new URLSearchParams({ kb_name: context.name });
+        await api(`/knowledgebase/delete_kb?${query}`, { method: "DELETE" });
+        notify(`知识库「${context.name}」已删除`, "success");
+        if (selected === context) showCollection();
+        books = books.filter(book => book.kb_name !== context.name);
+        renderBooks();
+        onChanged();
+        await refreshBooks();
+      },
+    }));
+    actions.append(rebuild, remove);
+    return actions;
   }
 
   async function loadDocuments(context) {
@@ -266,7 +384,7 @@ export function initKnowledge({ api, el, icon, openDialog, notify, onChanged }) 
     const table = el("table", "kb-table");
     table.setAttribute("role", "table");
     table.setAttribute("aria-label", "知识库文档");
-    const headings = ["文件名", "大小", "切片数", "切片 / 重叠", "上传时间", "操作"];
+    const headings = ["文件名", "大小", "切片数", "切片 / 重叠", "上传时间", "访问权限", "操作"];
     const head = table.createTHead().insertRow();
     head.parentElement.setAttribute("role", "rowgroup");
     head.setAttribute("role", "row");
@@ -281,12 +399,18 @@ export function initKnowledge({ api, el, icon, openDialog, notify, onChanged }) 
     for (const document of documents) {
       const row = body.insertRow();
       row.setAttribute("role", "row");
+      const users = readAcl(document.allowed_users_json);
+      const badge = el("span", "badge kb-acl-badge");
+      badge.textContent = !users ? "权限异常" : users.length ? `指定 ${users.length} 位成员` : "全部成员";
+      if (!users) badge.classList.add("badge-danger");
+      else if (users.length) badge.classList.add("badge-warning");
       for (const [index, value] of [
         document.filename,
         formatSize(document.file_size),
         String(document.chunk_count ?? 0),
         `${document.chunk_size} / ${document.overlap}`,
         formatDate(document.created_at),
+        badge,
       ].entries()) {
         const cell = row.insertCell();
         cell.setAttribute("role", "cell");
@@ -296,25 +420,158 @@ export function initKnowledge({ api, el, icon, openDialog, notify, onChanged }) 
           filename.append(icon("file"), el("span", "", value));
           cell.append(filename);
         } else {
-          cell.textContent = value;
+          cell.append(value);
         }
       }
       const actions = row.insertCell();
       actions.setAttribute("role", "cell");
       actions.className = "kb-row-actions";
-      actions.dataset.label = headings[5];
+      actions.dataset.label = headings.at(-1);
       const preview = button("查看切片", null, "btn kb-small");
       preview.addEventListener("click", () => previewChunks(context.name, document.filename, document.chunk_count));
+      const access = button("权限", null, "btn kb-small");
+      access.addEventListener("click", () => editAcl(context, document.filename, users, access));
       const remove = button("删除", null, "btn kb-small kb-remove");
-      remove.addEventListener("click", () => deleteDocument(context, document.filename));
-      actions.append(preview, remove);
+      remove.addEventListener("click", () => deleteDocument(context, document.filename, remove));
+      actions.append(preview, access, remove);
     }
     return table;
   }
 
   async function updateLibrary(context) {
-    await Promise.all([refreshBooks(), loadDocuments(context)]);
+    await Promise.all([refreshBooks(), selected?.name === context.name && loadDocuments(selected)]);
     onChanged();
+  }
+
+  function editAcl(context, filename, users, trigger) {
+    const me = currentUserId();
+    const ids = Object.assign(el("textarea"), {
+      id: "kb-allowed-users", rows: 4, spellcheck: false, value: users?.join("\n") ?? "",
+    });
+    const warning = status("列表中没有你自己。保存后，本账号将无法列出、预览和检索此文档。", "kb-error");
+    warning.id = "kb-acl-warning";
+    const include = button("包含我自己", "plus", "btn kb-small");
+    const self = el("div", "kb-acl-self");
+    self.append(el("span", "kb-muted", `我的 user_id 为 ${me}`), include);
+
+    function checkAccess() {
+      const { users } = parseAclInput(ids.value);
+      warning.hidden = !users.length || users.includes(me);
+      if (warning.hidden) ids.removeAttribute("aria-describedby");
+      else ids.setAttribute("aria-describedby", warning.id);
+    }
+    include.addEventListener("click", () => {
+      const { users } = parseAclInput(ids.value);
+      if (!users.includes(me)) users.push(me);
+      ids.value = users.join("\n");
+      checkAccess();
+      ids.focus();
+    });
+    ids.addEventListener("input", checkAccess);
+    checkAccess();
+
+    const hint = "留空保存后全部成员可读。填写 user_id 后仅指定成员可读，多个 ID 用逗号或换行分隔。权限仅在本工作空间内生效，不会跨账号共享知识库。";
+    const content = [el("p", "", filename), el("p", "dialog-description", hint)];
+    if (!users) content.push(status("原权限数据异常，请重新指定成员。直接留空保存会向全部成员开放。", "kb-error"));
+    content.push(field("允许读取的 user_id", ids), self, warning);
+    actionDialog({
+      title: "文档访问权限", trigger, focus: ids, content,
+      submit: button("保存权限", null, "btn btn-primary"),
+      async run() {
+        const { users, error } = parseAclInput(ids.value);
+        if (error) throw new Error(error);
+        const path = `${knowledgePath(context.name)}/docs/${encodeURIComponent(filename)}/acl`;
+        await api(path, jsonBody({ allowed_users: users }, "PATCH"));
+        notify("文档访问权限已更新", "success");
+        await updateLibrary(context);
+      },
+    });
+  }
+
+  function chunkSettings() {
+    const size = input("number", { name: "chunk_size", value: CHUNK_PRESETS[0].size, min: 64, max: 1500, required: true });
+    const overlap = input("number", { name: "overlap", value: CHUNK_PRESETS[0].overlap, min: 0, max: 400, required: true });
+    const fields = [field("切片长度", size), field("重叠长度", overlap)];
+    function valid() {
+      if (overlap.valueAsNumber < size.valueAsNumber) return true;
+      overlap.setCustomValidity("重叠长度必须小于切片长度。");
+      overlap.reportValidity();
+      overlap.setCustomValidity("");
+      return false;
+    }
+    return { size, overlap, fields, valid };
+  }
+
+  function chunkPresets(size, overlap) {
+    const presets = el("fieldset", "kb-presets");
+    presets.append(el("legend", "sr-only", "切片预设"));
+    function highlight() {
+      CHUNK_PRESETS.forEach((option, index) => {
+        const matches = size.valueAsNumber === option.size && overlap.valueAsNumber === option.overlap;
+        presets.elements[index].setAttribute("aria-pressed", String(matches));
+      });
+    }
+    for (const option of CHUNK_PRESETS) {
+      const suffix = option === CHUNK_PRESETS[0] ? "，默认" : "";
+      const preset = button(`${option.label}（${option.size} / ${option.overlap}${suffix}）`, null, "btn kb-small");
+      preset.addEventListener("click", () => {
+        size.value = option.size;
+        overlap.value = option.overlap;
+        highlight();
+      });
+      presets.append(preset);
+    }
+    size.addEventListener("input", highlight);
+    overlap.addEventListener("input", highlight);
+    highlight();
+    return presets;
+  }
+
+  function syncPanel(context) {
+    const section = el("details", "kb-panel kb-sync-panel");
+    const summary = el("summary", "", "目录增量同步");
+    const hint = el("p", "kb-status", "使用服务器白名单内的目录。将扫描子目录，更新内容有变化的同名文件，跳过未变化的文件。");
+    const form = el("form", "kb-upload-settings");
+    form.id = "kb-sync";
+    const root = input("text", { name: "root", required: true, maxLength: 1000, placeholder: "服务器上的目录路径" });
+    const { size, overlap, fields, valid } = chunkSettings();
+    const submit = button("开始同步");
+    submit.type = "submit";
+    form.append(field("目录路径", root), ...fields, submit);
+    const receipts = el("div", "kb-receipts");
+    receipts.setAttribute("aria-live", "polite");
+    form.append(receipts);
+    section.append(summary, hint, form);
+    form.addEventListener("submit", async event => {
+      event.preventDefault();
+      if (submit.disabled) return;
+      if (!root.value.trim()) {
+        receipts.replaceChildren(status("请输入目录路径。", "kb-error"));
+        root.focus();
+        return;
+      }
+      if (!valid()) return;
+      setFormDisabled(form, true);
+      receipts.replaceChildren(status("正在扫描并同步文件…"));
+      try {
+        const result = await api("/api/connectors/sync_dir", jsonBody({
+          kb_name: context.name, root: root.value.trim(), chunk_size: size.valueAsNumber, overlap: overlap.valueAsNumber,
+        }));
+        const { scanned, added, updated, skipped, failed } = result;
+        const counts = `扫描 ${scanned} · 新增 ${added} · 更新 ${updated} · 跳过 ${skipped} · 失败 ${failed.length}`;
+        receipts.replaceChildren(el("p", "kb-receipt", counts));
+        for (const { name, error } of failed) receipts.append(el("p", "kb-receipt kb-error", `${name} · ${error}`));
+        if (added || updated) await updateLibrary(context);
+      } catch (error) {
+        const message = error.status === 403 && error.message.includes("CONNECTOR_SYNC_ROOTS")
+          ? "尚未配置同步白名单。请在服务器 .env 中设置 CONNECTOR_SYNC_ROOTS，多个目录用逗号分隔，重启服务后重试。"
+          : error.message;
+        receipts.replaceChildren(status(message, "kb-error"));
+      } finally {
+        setFormDisabled(form, false);
+      }
+    });
+    return section;
   }
 
   function uploadPanel(context) {
@@ -328,15 +585,14 @@ export function initKnowledge({ api, el, icon, openDialog, notify, onChanged }) 
     pending.setAttribute("aria-label", "待上传文件");
     const receipts = el("div", "kb-receipts");
     receipts.setAttribute("aria-live", "polite");
-    const message = status("", "kb-error");
     const settings = el("div", "kb-upload-settings");
-    const size = input("number", { value: 400, min: 64, max: 1500, step: 1, required: true });
-    const overlap = input("number", { value: 60, min: 0, max: 400, step: 1, required: true });
+    const { size, overlap, fields, valid } = chunkSettings();
+    const presets = chunkPresets(size, overlap);
     const submit = button("上传并建立索引", "upload", "btn btn-primary");
     submit.type = "submit";
     submit.disabled = true;
-    settings.append(field("切片长度", size), field("重叠长度", overlap), submit);
-    form.append(selector, picker, pending, settings, message, receipts);
+    settings.append(...fields, submit);
+    form.append(selector, picker, pending, presets, settings, receipts);
     section.append(form);
 
     const files = new Map();
@@ -398,19 +654,14 @@ export function initKnowledge({ api, el, icon, openDialog, notify, onChanged }) 
 
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
-      if (uploading || !files.size) return;
-      message.textContent = "";
-      if (Number(overlap.value) >= Number(size.value)) {
-        message.textContent = "重叠长度必须小于切片长度。";
-        overlap.focus();
-        return;
-      }
+      if (uploading || !files.size || !valid()) return;
       const data = new FormData();
       data.set("kb_name", context.name);
       data.set("chunk_size", size.value);
       data.set("overlap", overlap.value);
       for (const file of files.values()) data.append("files", file);
       uploading = true;
+      presets.disabled = true;
       picker.disabled = true;
       size.disabled = true;
       overlap.disabled = true;
@@ -431,6 +682,7 @@ export function initKnowledge({ api, el, icon, openDialog, notify, onChanged }) 
         for (const file of files.values()) receipt(file.name, error.message);
       } finally {
         uploading = false;
+        presets.disabled = false;
         picker.disabled = false;
         size.disabled = false;
         overlap.disabled = false;
@@ -444,39 +696,20 @@ export function initKnowledge({ api, el, icon, openDialog, notify, onChanged }) 
     return section;
   }
 
-  function deleteDocument(context, filename) {
-    const form = el("form", "kb-dialog-form");
-    const message = status("", "kb-error");
-    const actions = el("div", "kb-dialog-actions");
-    const cancel = button("取消");
-    const submit = button("删除文档", "trash", "btn btn-danger");
-    submit.type = "submit";
-    actions.append(cancel, submit);
-    form.append(el("p", "", `确定删除「${filename}」及其所有切片吗？`), message, actions);
-    const modal = openDialog({ title: "删除文档", content: form });
-    cancel.addEventListener("click", modal.close);
-    cancel.focus();
-    form.addEventListener("submit", async (event) => {
-      event.preventDefault();
-      submit.disabled = true;
-      message.textContent = "";
-      try {
+  function deleteDocument(context, filename, trigger) {
+    actionDialog({
+      title: "删除文档", trigger,
+      submit: button("删除文档", null, "btn btn-danger"),
+      content: [el("p", "", `确定删除「${filename}」及其所有切片吗？`)],
+      async run() {
         const result = await api("/knowledgebase/delete_docs", jsonBody({
           kb_name: context.name,
           file_names: [filename],
         }));
         if (!result.success.includes(filename)) throw new Error(result.failed_files[filename] ?? "删除失败");
-        modal.close();
         notify("文档已删除");
         await updateLibrary(context);
-        if (selected === context && !view.hidden && document.activeElement === document.body) {
-          workspace.querySelector(".kb-back").focus();
-        }
-      } catch (error) {
-        message.textContent = error.message;
-      } finally {
-        submit.disabled = false;
-      }
+      },
     });
   }
 

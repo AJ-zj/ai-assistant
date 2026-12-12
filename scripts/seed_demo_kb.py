@@ -142,6 +142,7 @@ def _seed_library(db: sqlite3.Connection, name: str, args: argparse.Namespace) -
 
 
 def main(argv=None) -> int:
+    setting.configure_network()
     parser = argparse.ArgumentParser(description="向指定用户的两个示例库导入 7 份文档。")
     parser.add_argument("--owner", default="default", help="用户 ID，首位管理员为 default")
     parser.add_argument("--kb-dir", type=Path, default=Path(setting.KB_DIR), help="索引根目录")

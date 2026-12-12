@@ -84,6 +84,29 @@ def langsmith_configured() -> bool:
     )
 
 
+def configure_network() -> None:
+    """Expose only network settings to HTTP clients that read the process environment."""
+    values = dotenv_values(ENV_FILE)
+    if not values:
+        return
+
+    for upper in ("NO_PROXY", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
+        lower = upper.lower()
+        # Clients differ on casing. An explicit caller setting takes priority
+        # over either spelling in the file, including an intentional opt-out.
+        if upper not in os.environ and lower not in os.environ:
+            for name in (upper, lower):
+                if value := (values.get(name) or "").strip():
+                    os.environ.setdefault(name, value)
+        for source, target in ((upper, lower), (lower, upper)):
+            if value := os.environ.get(source):
+                os.environ.setdefault(target, value)
+
+    for name in ("SSL_CERT_FILE", "SSL_CERT_DIR"):
+        if value := (values.get(name) or "").strip():
+            os.environ.setdefault(name, value)
+
+
 def configure_langsmith() -> None:
     for name in ("LANGSMITH_TRACING", "LANGSMITH_API_KEY", "LANGSMITH_PROJECT"):
         if value := get_env(name):

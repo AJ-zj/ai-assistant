@@ -33,6 +33,15 @@
 .session-action svg { inline-size: 14px; block-size: 14px; }
 .session-empty { margin: 5px 6px; color: var(--muted); font-size: 12px; }
 
+#chat-export { gap: 6px; font-size: 12px; }
+#chat-export svg { inline-size: 16px; block-size: 16px; }
+@media (min-width: 1200px) {
+  #chat-export { inline-size: auto; padding-inline: 8px; white-space: nowrap; }
+}
+@media (max-width: 1199px) {
+  #chat-export span { display: none; }
+}
+
 .chat-messages { display: grid; align-content: start; row-gap: 26px; inline-size: min(100%, 840px); margin-inline: auto; padding: 34px 26px 28px; }
 .user-message { display: grid; justify-items: end; row-gap: 8px; min-inline-size: 0; margin-inline-start: min(64px, 11vw); }
 .user-bubble {
@@ -46,6 +55,19 @@
   line-height: 1.65;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+.composer.is-dragover { position: relative; border: 1px dashed var(--accent); }
+.composer.is-dragover::after {
+  content: '松开即可添加附件';
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  border-radius: inherit;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-weight: 650;
+  pointer-events: none;
 }
 .composer-attachments, .message-attachments { display: flex; flex-wrap: wrap; gap: 6px; min-inline-size: 0; max-inline-size: 100%; }
 .composer-attachments { padding: 1px 0 5px; }
@@ -246,6 +268,15 @@ a.citation-name { color: var(--accent-ink); }
 .reply-memory-saved { color: var(--accent-ink); background: var(--accent-soft); border-color: transparent; }
 .reply-copy { inline-size: 28px; block-size: 28px; }
 .reply-copy svg { inline-size: 14px; block-size: 14px; }
+.reply-trace {
+  padding: 4px 6px;
+  min-block-size: 28px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font-family: ui-monospace, Consolas, monospace;
+}
+.reply-trace:is(:hover, :focus-visible) { background: var(--accent-soft); color: var(--accent-ink); }
 
 .dialog-form { display: grid; gap: 10px; min-inline-size: 0; }
 .dialog-form > p { margin: 0; overflow-wrap: anywhere; }

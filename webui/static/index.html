@@ -96,6 +96,7 @@
         <section id="account-panel" class="account-panel" aria-label="当前账号" hidden>
           <div class="account-identity"><strong id="account-name"></strong><span id="account-role" class="badge"></span></div>
           <div class="account-actions">
+            <button id="account-members" class="btn" type="button" aria-haspopup="dialog" hidden>成员与邀请</button>
             <button id="account-keys" class="btn" type="button">API Key</button>
             <button id="account-audit" class="btn" type="button">审计日志</button>
             <button id="account-logout" class="btn" type="button">退出登录</button>
@@ -114,6 +115,9 @@
           <span id="chat-breadcrumb" class="chat-breadcrumb">
             <svg aria-hidden="true"><use href="#i-chevron-right"/></svg>
             <button id="chat-title" class="title-button" type="button" title="重命名会话"><span id="chat-title-text">新对话</span><svg aria-hidden="true"><use href="#i-edit"/></svg></button>
+            <button id="chat-export" class="icon-button" type="button" aria-label="导出 Markdown" title="导出 Markdown" disabled>
+              <svg aria-hidden="true"><use href="#i-download"/></svg><span>导出 Markdown</span>
+            </button>
           </span>
         </div>
         <div class="topbar-end">
@@ -182,7 +186,7 @@
           <form id="composer" class="composer">
             <div id="composer-attachments" class="composer-attachments" hidden></div>
             <label class="sr-only" for="composer-input">输入问题</label>
-            <textarea id="composer-input" rows="1" maxlength="2000" placeholder="输入问题，或添加文件开始分析…"></textarea>
+            <textarea id="composer-input" rows="1" maxlength="2000" placeholder="输入问题，或拖入文件、粘贴图片…"></textarea>
             <div class="composer-tools">
               <label class="attachment-control">
                 <input id="composer-files" class="sr-only" type="file" multiple accept=".pdf,.txt,.md,.csv,.docx,.xlsx,.xls,.png,.jpg,.jpeg,.webp">
@@ -268,6 +272,48 @@
       <button id="auth-switch" class="btn" type="button" hidden>注册账号</button>
     </form>
   </dialog>
+  <template id="members-template">
+    <div class="account-stack member-management">
+      <section class="account-stack">
+        <h3>邀请成员注册</h3>
+        <p class="dialog-description">邀请码仅可使用一次，24 小时内有效。请在关闭弹窗前复制。</p>
+        <button class="btn invite-create" type="button">生成一次性邀请码</button>
+        <div class="invite-result" hidden>
+          <code class="account-secret invite-code"></code>
+          <small class="invite-expiry"></small>
+          <button class="btn invite-copy" type="button">复制邀请码</button>
+        </div>
+        <p class="invite-feedback" role="status"></p>
+      </section>
+      <form class="account-stack">
+        <h3>直接创建成员账号</h3>
+        <label class="field">用户名
+          <input id="member-username" autocomplete="off" maxlength="100" pattern="\S+" title="用户名中不能有空格" required>
+        </label>
+        <label class="field">密码
+          <input id="member-password" type="password" autocomplete="new-password" minlength="8" maxlength="1024" placeholder="至少 8 位" required>
+        </label>
+        <button class="btn btn-primary" type="submit">创建成员</button>
+        <p class="member-result" role="status"></p>
+      </form>
+    </div>
+  </template>
+  <template id="audit-template">
+    <div class="account-stack">
+      <div class="audit-tools">
+        <label class="field"><span class="sr-only">筛选动作</span>
+          <select id="audit-action"><option value="">全部动作</option></select>
+        </label>
+        <button type="button" class="btn audit-refresh">刷新</button>
+      </div>
+      <div class="audit-list" role="region" aria-label="审计记录" tabindex="0"></div>
+      <div class="audit-pagination">
+        <button type="button" class="btn audit-prev">上一页</button>
+        <span role="status"></span>
+        <button type="button" class="btn audit-next">下一页</button>
+      </div>
+    </div>
+  </template>
   <div id="toast-region" class="toast-region" role="status" aria-live="polite" aria-atomic="false"></div>
 </body>
 </html>

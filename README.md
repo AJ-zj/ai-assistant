@@ -17,6 +17,14 @@ python app_server.py
 
 如需调用真实对话模型，复制 `.env.example` 为 `.env` 并配置 `SILICONFLOW_API_KEY`。默认模型为 `deepseek-ai/DeepSeek-V3`，可用 `CHAT_MODEL` 和 `SILICONFLOW_BASE_URL` 切换 OpenAI 兼容服务。需要自定义向量模型时，设置 `EMBEDDING_MODEL`。缺少密钥或向量服务不可用时，文档仍可入库并用 BM25 检索。
 
+如果开着本机代理，向量化出现 `SSL: UNEXPECTED_EOF_WHILE_READING` 并回退到 BM25，可在 `.env` 中设置以下直连名单，然后重启服务。已有名单时请追加域名，保留其他需要直连的地址。
+
+```dotenv
+NO_PROXY=127.0.0.1,localhost,api.siliconflow.cn
+```
+
+服务、示例库导入和在线评测启动时会读取 `NO_PROXY`、`HTTP_PROXY`、`HTTPS_PROXY`、`ALL_PROXY` 及其小写形式，也支持 `SSL_CERT_FILE` 和 `SSL_CERT_DIR`。进程中已有的设置优先。Compose 透传大写的 `NO_PROXY`、`HTTP_PROXY`、`HTTPS_PROXY`，容器内的 `127.0.0.1` 指容器自身。
+
 联网搜索按博查、SerpAPI、Bing 顺序尝试，前两项可分别配置 `BOCHA_API_KEY` 和 `SERPAPI_API_KEY`。免密钥通道需要访问互联网。
 
 `web_fetch` 可读取指定的公网 HTTP(S) 网页并生成引用。浏览器渲染依赖包含在 `requirements-dev.txt`；安装该清单后，需要渲染 JavaScript 页面时运行 `python -m playwright install chromium` 安装 Chromium。
@@ -44,7 +52,9 @@ python -c "import secrets; print(secrets.token_urlsafe(48))"
 ## Web 工作台
 
 - **智能对话**默认使用「敏感工具审批」。在消息里可批准、修改参数后执行或拒绝工具调用，每次审批后会继续当前回复。模型参数可设置上下文预算、MCP 开关与长期记忆开关。消息会显示压缩提示、唤醒的记忆、模型和工具调用次数，以及 Token 用量。
-- **知识库中心**的召回调试实验室默认开启 Rerank 精排，可切换开关，对比命中的精排得分。
+- 在输入框粘贴图片或将文件拖入对话区即可添加附件。回复完成后可在顶栏导出 Markdown，也可点击回复下方的 Trace 按钮复制追踪 ID。
+- **知识库中心**可选切片预设、编辑文档访问权限、从原件重建索引或删除整库。目录增量同步读取服务端路径，需先在 `CONNECTOR_SYNC_ROOTS` 配置允许的根目录。召回调试实验室默认开启 Rerank 精排，可切换开关，对比命中的精排得分。
+- 管理员可在侧边栏「成员与邀请」生成一次性邀请码或代建账号。登录后可在「审计日志」按动作筛选和翻页。
 - **Harness 与 MCP**可配置和管理 MCP Server，查看工具参数、SDK 就绪状态和最近对话的 Span 耗时树，也可运行离线评测。
 - **记忆中心**可筛选、添加、编辑和删除长期记忆，查看留存率，手动巩固、置顶、归档或唤醒记忆。工作区常驻规则可在同一页面编辑保存。
 
@@ -162,10 +172,14 @@ python scripts/seed_demo_kb.py
 
 ```powershell
 python -m pip install -r requirements-dev.txt
+python -m playwright install chromium
 python -m unittest discover -s tests -v
+node --test tests/chat_export.test.mjs tests/knowledge.test.mjs
 python -m eval.run_eval --strict
 python scripts/e2e_playwright.py
 ```
+
+`node --test` 使用 Node.js 22.7 及以上版本的内置测试工具，覆盖 Markdown 来源、文件名和文档权限解析，无需安装 npm 依赖。浏览器回归还会验证邀请和代建成员、权限与重建、目录同步、附件、真实下载、复制 Trace ID、审计筛选和分页，以及 PDF 和 Excel 引用定位与审批绘图。
 
 `--strict` 是离线 CI 硬门禁：任一离线检查不达标即非零退出，需要真实模型的指标始终诚实标记为 `N/A (offline - requires live model)`。测试和评测使用临时目录、离线模型和固定向量，并启动本地 stdio MCP 测试进程。`scripts/e2e_playwright.py` 在空闲随机端口（从不占用 6605）启动隔离服务，使用真实浏览器覆盖登录 → 建库 → 上传 → 提问 → 点击引用 → 审计日志 → 删库，要求 0 `pageerror`、0 `console.error`。评测报告包含 BM25 与 Hybrid 在精排前后的 Hit@3、MRR@3，以及工具路由、拒答、上下文压缩、审批、循环守卫和记忆衰退结果。也可通过 `POST /api/eval/run` 运行，通过 `GET /api/eval/summary` 读取当前进程最近一次报告。
 

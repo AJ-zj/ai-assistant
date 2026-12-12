@@ -1,10 +1,12 @@
 import {renderMarkdown, safeLink} from './markdown.js';
+import {markdownFilename, sessionMarkdown} from './chat-export.js';
 import {memoryCategoryLabel, retentionLabel} from './memory.js';
 import {pageLabel} from './knowledge.js';
 
 const ALL_SCOPE = ['all'];
 const GENERAL_SCOPE = '__none__';
 const ATTACHMENT_PATTERN = /\.(pdf|txt|md|csv|docx|xlsx|xls|png|jpe?g|webp)$/iu;
+const IMAGE_EXTENSIONS = {'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp'};
 const MAX_FILE_BYTES = 50 * 1024 * 1024;
 const MAX_FILES = 20;
 const TOOL_ICONS = {
@@ -80,12 +82,13 @@ export async function readEvents(response, onEvent) {
   }
 }
 
-export function initChat({api, accountFetch, el, icon, openDialog, notify, formatTokenUsage, onSessionOpen, onDataChanged, previewCitation}) {
+export function initChat({api, accountFetch, el, icon, openDialog, notify, copyText, formatTokenUsage, onSessionOpen, onDataChanged, previewCitation}) {
   const byId = id => document.getElementById(id);
   const history = byId('session-list');
   const filter = byId('session-filter');
   const titleButton = byId('chat-title');
   const titleText = byId('chat-title-text');
+  const exportButton = byId('chat-export');
   const scopeSelect = byId('kb-scope');
   const approvalMode = byId('approval-mode');
   const settingsButton = byId('model-settings');
@@ -107,9 +110,14 @@ export function initChat({api, accountFetch, el, icon, openDialog, notify, forma
   let selected = null;
   let scope = ALL_SCOPE;
   let knowledgeBases = [];
+  let scopeLoaded = false;
   let examples = [];
   let files = [];
+  let clipboardSequence = 0;
   let activeTurn = null;
+  let exporting = false;
+  // Keep raw Markdown for the displayed messages, including unsaved turns.
+  const messageData = new WeakMap();
   let loadingSession = false;
   let sessionRequest = 0;
   let historyRequest = 0;
@@ -144,15 +152,6 @@ export function initChat({api, accountFetch, el, icon, openDialog, notify, forma
     row.append(el('span', 'chat-field-label', label), field);
     if (description) row.append(el('small', 'chat-field-hint', description));
     return row;
-  }
-
-  async function copyText(value) {
-    try {
-      await navigator.clipboard.writeText(value);
-      notify('已复制到剪贴板', 'success');
-    } catch {
-      notify('复制失败，请手动选中文字', 'error');
-    }
   }
 
   function setStatus(text) {
@@ -220,6 +219,12 @@ export function initChat({api, accountFetch, el, icon, openDialog, notify, forma
       if (kb.kb_name !== 'all') choices.push(new Option(kb.kb_name, kb.kb_name));
     }
     choices.push(new Option('仅通用对话与工具', GENERAL_SCOPE));
+    if (scopeLoaded) {
+      // A deleted scope must not silently broaden retrieval to all remaining KBs.
+      const available = new Set(choices.map(option => option.value));
+      scope = scope.filter(name => available.has(name));
+      if (!scope.length) scope = [GENERAL_SCOPE];
+    }
     const listed = scope.length === 1 && choices.some(option => option.value === scope[0]);
     if (!listed) {
       choices.push(new Option(scopeLabel(scope), ':saved'));
@@ -302,6 +307,43 @@ export function initChat({api, accountFetch, el, icon, openDialog, notify, forma
   function showFeed(hasMessages) {
     welcome.hidden = hasMessages;
     messages.hidden = !hasMessages;
+    updateExportButton();
+  }
+
+  function updateExportButton() {
+    exportButton.disabled = exporting || loadingSession || Boolean(activeTurn?.controller) || !messages.childElementCount;
+  }
+
+  async function exportSession() {
+    if (exportButton.disabled) return;
+    exporting = true;
+    updateExportButton();
+    const navigation = sessionRequest;
+    const lastMessage = messages.lastElementChild;
+    const id = selected?.session_id;
+    try {
+      const saved = id ? await api(`/chat/sessions/${encodeURIComponent(id)}`).catch(() => null) : null;
+      if (navigation !== sessionRequest || lastMessage !== messages.lastElementChild || activeTurn?.controller) return;
+      const persisted = saved?.messages?.filter(message => message.role === 'user' || message.role === 'assistant');
+      const complete = persisted?.length >= messages.childElementCount;
+      const items = complete ? persisted : Array.from(messages.children, node => messageData.get(node));
+      const title = saved?.title || selected?.title || '新对话';
+      const blob = new Blob([sessionMarkdown(title, items)], {type: 'text/markdown;charset=utf-8'});
+      const link = el('a');
+      link.download = markdownFilename(title);
+      link.href = URL.createObjectURL(blob);
+      try {
+        link.click();
+      } finally {
+        URL.revokeObjectURL(link.href);
+      }
+      if (id && !complete) notify('已按当前页面显示的内容导出');
+    } catch (error) {
+      notify(`导出失败：${error.message}`, 'error');
+    } finally {
+      exporting = false;
+      updateExportButton();
+    }
   }
 
   function resetAbandonedStream() {
@@ -545,6 +587,7 @@ export function initChat({api, accountFetch, el, icon, openDialog, notify, forma
 
   function userMessage(text, sentFiles) {
     const node = el('article', 'user-message');
+    messageData.set(node, {role: 'user', content: text});
     node.setAttribute('aria-label', '你的消息');
     if (sentFiles.length) {
       const row = el('div', 'message-attachments');
@@ -652,6 +695,12 @@ export function initChat({api, accountFetch, el, icon, openDialog, notify, forma
     const toolRows = new Map();
     const usedTools = new Set();
     const node = el('article', 'assistant-message');
+    const references = [];
+    messageData.set(node, {
+      role: 'assistant', citations: references,
+      get content() { return text; },
+      get tools_used() { return finishedTools.length ? finishedTools : usedTools; },
+    });
     node.setAttribute('aria-label', 'Sterlet AI 回答');
     const avatar = el('div', 'assistant-avatar');
     avatar.append(icon('logo'));
@@ -825,6 +874,7 @@ export function initChat({api, accountFetch, el, icon, openDialog, notify, forma
           card.append(details);
         }
         sourceCards.set(index, card);
+        references.push(cite);
         citations.append(card);
       }
       sources.hidden = sourceCards.size === 0;
@@ -907,6 +957,14 @@ export function initChat({api, accountFetch, el, icon, openDialog, notify, forma
         items.push(badge);
       }
       if (text) items.push(action('复制全文', 'copy', () => copyText(text), 'icon-button reply-copy'));
+      const traceId = telemetry.trace_id;
+      if (traceId) {
+        const copyTrace = controlButton(`Trace ${traceId.slice(0, 8)}`, 'reply-trace');
+        copyTrace.title = `复制 Trace ID：${traceId}`;
+        copyTrace.setAttribute('aria-label', copyTrace.title);
+        copyTrace.addEventListener('click', () => copyText(traceId, '已复制 Trace ID，可在 Harness 与 MCP 页面对照耗时树'));
+        items.push(copyTrace);
+      }
       footer.replaceChildren(...items);
       footer.hidden = !items.length;
     }
@@ -967,6 +1025,7 @@ export function initChat({api, accountFetch, el, icon, openDialog, notify, forma
   }
 
   function drawComposer(refreshFiles = false) {
+    updateExportButton();
     if (refreshFiles === true) attachments.replaceChildren(...files.map(attachmentChip));
     attachments.hidden = !files.length;
     input.style.height = 'auto';
@@ -983,9 +1042,9 @@ export function initChat({api, accountFetch, el, icon, openDialog, notify, forma
     }
   }
 
-  function collectFiles(event) {
+  function collectFiles(incoming) {
     const rejected = [];
-    for (const file of event.target.files) {
+    for (const file of incoming) {
       if (!ATTACHMENT_PATTERN.test(file.name) || file.size > MAX_FILE_BYTES || files.length >= MAX_FILES) {
         rejected.push(file.name);
       } else if (!files.some(item => item.name === file.name && item.size === file.size && item.lastModified === file.lastModified)) {
@@ -993,8 +1052,25 @@ export function initChat({api, accountFetch, el, icon, openDialog, notify, forma
       }
     }
     if (rejected.length) notify(`无法添加 ${rejected.join('、')}。请选择支持的格式，每次最多 20 个附件，每个最大 50 MiB。`, 'error');
-    fileInput.value = '';
     drawComposer(true);
+  }
+
+  function pasteAttachments(event) {
+    const data = event.clipboardData;
+    if (!data) return;
+    const incoming = data.files.length ? [...data.files] : Array.from(data.items, item => item.getAsFile()).filter(Boolean);
+    if (!incoming.length) return;
+    event.preventDefault();
+    const names = new Set([...files, ...incoming].map(file => file.name.toLowerCase()));
+    collectFiles(incoming.map(file => {
+      const extension = IMAGE_EXTENSIONS[file.type];
+      if (!extension || !/^(?:image|blob|unnamed|pasted[- ]?image)?(?:\.\w+)?$/iu.test(file.name.trim())) return file;
+      let name;
+      do {
+        name = `clipboard-${++clipboardSequence}.${extension}`;
+      } while (names.has(name));
+      return new File([file], name, {type: file.type, lastModified: file.lastModified});
+    }));
   }
 
   async function streamTurn(turn, path, options) {
@@ -1172,6 +1248,7 @@ export function initChat({api, accountFetch, el, icon, openDialog, notify, forma
   filter.addEventListener('input', renderSessions);
   byId('new-chat').addEventListener('click', newChat);
   titleButton.addEventListener('click', () => renameSession(selected));
+  exportButton.addEventListener('click', exportSession);
   settingsButton.addEventListener('click', showSettings);
   scopeSelect.addEventListener('change', () => {
     if (scopeSelect.value === ':saved') return;
@@ -1184,7 +1261,27 @@ export function initChat({api, accountFetch, el, icon, openDialog, notify, forma
     event.preventDefault();
     if (!activeTurn && !submit.disabled) composer.requestSubmit();
   });
-  fileInput.addEventListener('change', collectFiles);
+  fileInput.addEventListener('change', () => {
+    collectFiles(fileInput.files);
+    fileInput.value = '';
+  });
+  input.addEventListener('paste', pasteAttachments);
+  composer.addEventListener('dragover', event => {
+    if (!event.dataTransfer?.types.includes('Files')) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'copy';
+    composer.classList.add('is-dragover');
+  });
+  composer.addEventListener('dragleave', event => {
+    if (!composer.contains(event.relatedTarget)) composer.classList.remove('is-dragover');
+  });
+  composer.addEventListener('drop', event => {
+    composer.classList.remove('is-dragover');
+    if (!event.dataTransfer?.files.length) return;
+    event.preventDefault();
+    collectFiles(event.dataTransfer.files);
+    input.focus();
+  });
   composer.addEventListener('submit', sendMessage);
   function fillPrompt(prompt) {
     input.value = prompt;
@@ -1216,6 +1313,7 @@ export function initChat({api, accountFetch, el, icon, openDialog, notify, forma
     },
     setKnowledgeBases(items) {
       knowledgeBases = items;
+      scopeLoaded = true;
       renderScope();
     },
   };

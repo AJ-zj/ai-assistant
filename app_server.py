@@ -30,7 +30,7 @@ from chat.chat_routes import chat_router
 from connectors.bot_webhook import router as bot_webhook_router
 from connectors.local_sync import router as local_sync_router
 from config.setting import (
-    MEDIA_DIR, allow_registration, auth_required, configure_langsmith, cors_allow_origins, get_env,
+    MEDIA_DIR, allow_registration, auth_required, configure_langsmith, configure_network, cors_allow_origins, get_env,
     get_runtime_status, jwt_secret, langsmith_configured, mcp_enabled, tool_calling_warning,
 )
 from db_server.base import connect_db
@@ -59,6 +59,7 @@ async def lifespan(app: FastAPI):
         jwt_secret()
     if warning := tool_calling_warning():
         logger.warning("%s", warning)
+    configure_network()
     configure_langsmith()
     await run_in_threadpool(migrate_legacy_kbs)
     yield

@@ -324,6 +324,7 @@ async def _run(dataset: dict, root: Path, key: str) -> dict:
 
 
 def run_live_eval(dataset: dict) -> dict:
+    setting.configure_network()
     key = require_live_key()
     with TemporaryDirectory(prefix="sterlet-live-eval-") as folder:
         return asyncio.run(_run(dataset, Path(folder), key))

@@ -33,6 +33,19 @@ class SDKDeliveryTest(unittest.TestCase):
         env = compose["services"]["sterlet"]["environment"]
         self.assertEqual(env.get("E2B_API_KEY"), "${E2B_API_KEY:-}")
 
+    def test_compose_forwards_model_tracing_and_network_settings(self):
+        compose = yaml.safe_load((ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
+        env = compose["services"]["sterlet"]["environment"]
+        defaults = {
+            "EMBEDDING_MODEL": "", "RERANK_MODEL": "", "DASHSCOPE_API_KEY": "",
+            "VISION_PROVIDER": "auto", "VISION_MODEL": "", "LANGSMITH_TRACING": "false",
+            "LANGSMITH_API_KEY": "", "LANGSMITH_PROJECT": "sterlet",
+            "NO_PROXY": "127.0.0.1,localhost", "HTTP_PROXY": "", "HTTPS_PROXY": "",
+        }
+        for name, default in defaults.items():
+            with self.subTest(name=name):
+                self.assertEqual(env.get(name), f"${{{name}:-{default}}}")
+
     def test_matrix_renders_effective_sandbox_mode(self):
         module = (ROOT / "webui/static/harness.js").read_bytes()
         with sync_playwright() as playwright:
