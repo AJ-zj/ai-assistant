@@ -29,6 +29,16 @@ class FakeEmbeddings(Embeddings):
 
 
 class VectorStoreTest(unittest.TestCase):
+    def test_empty_native_table_falls_back_to_saved_embeddings(self):
+        doc = Document(page_content="holiday", metadata={"source": "notes.txt"})
+        vs.add_documents("notes", [doc], embeddings=self.embedder)
+        with closing(sqlite3.connect(self.root / "default" / "notes" / "index.sqlite")) as db, db:
+            self.assertTrue(vs._load_sqlite_vec(db))
+            db.execute("DELETE FROM chunks_vec WHERE chunk_id = 1")
+        hits = vs.hybrid_search("notes", "vacation", mode="vector", embeddings=self.embedder)
+        self.assertEqual([hit["sources"] for hit in hits], ["notes.txt"])
+        self.assertAlmostEqual(hits[0]["vector_score"], 1.0)
+
     def setUp(self):
         directory = self.enterContext(tempfile.TemporaryDirectory())
         self.root = Path(directory)

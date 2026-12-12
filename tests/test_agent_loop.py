@@ -64,6 +64,37 @@ class ScriptedModel:
 
 
 class AgentLoopTest(unittest.TestCase):
+    def test_corrected_tool_turn_filters_unpublished_citations_in_stream_and_state(self):
+        model = ScriptedModel([
+            AIMessage(content="草稿 [3]"),
+            AIMessage(content="", tool_calls=[{"name": "echo", "args": {"text": "hello"}, "id": "echo"}]),
+            AIMessage(content="回答 [9]。保留 [2](https://example.org)"),
+        ])
+        graph = build_agent_graph(model, make_tools())
+
+        async def collect():
+            return [event async for event in graph.astream(
+                {"messages": [HumanMessage(content="核查")]}, stream_mode=["custom", "values"],
+            )]
+
+        text = ""
+        for mode, event in asyncio.run(collect()):
+            if mode == "values":
+                final = event
+            elif event["type"] == "token_reset":
+                text = ""
+            elif event["type"] == "token":
+                text += event["delta"]
+        self.assertEqual(text, "回答 。保留 [2](https://example.org)")
+        self.assertEqual(final["messages"][-1].content, text)
+        self.assertEqual(final["telemetry"]["llm_calls"], 3)
+
+    def test_oversized_citation_number_does_not_abort_turn(self):
+        model = ScriptedModel([AIMessage(content="草稿 [" + "9" * 5000 + "]"), AIMessage(content="更正")])
+        graph = build_agent_graph(model, make_tools())
+        result = asyncio.run(graph.ainvoke({"messages": [HumanMessage(content="核查")]}))
+        self.assertEqual(result["messages"][-1].content, "更正")
+
     def test_stream_publishes_text_and_resets_it_before_tool_call_finishes(self):
         async def stream_events():
             read_draft = asyncio.Event()

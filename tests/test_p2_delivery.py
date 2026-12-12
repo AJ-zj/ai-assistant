@@ -24,7 +24,7 @@ from agent.graph import build_agent_graph
 from app_server import app
 from tests.auth_fixture import isolated_client
 from utils.logging_config import ACCESS_LOGGER, StructuredJsonFormatter
-from utils.rate_limit import limiter
+from utils.rate_limit import SlidingWindowLimiter, limiter
 
 
 class _OfflineModel:
@@ -36,6 +36,16 @@ class _OfflineModel:
 
 
 class StructuredLoggingAndThrottleTests(unittest.TestCase):
+    def test_idle_buckets_expire_without_resetting_active_limits(self):
+        throttle = SlidingWindowLimiter(limit=2, window_seconds=60)
+        throttle.check("active", now=0)
+        for i in range(100):
+            throttle.check(str(i), now=1)
+        throttle.check("active", now=30)
+        self.assertTrue(throttle.check("active", now=61)[0])
+        self.assertFalse(throttle.check("active", now=62)[0])
+        self.assertEqual(len(throttle._hits), 1)
+
     def test_structured_log_is_whitelisted_and_masked(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="p2-log-")))
         stream = io.StringIO()
@@ -132,6 +142,115 @@ class HealthProbeTests(unittest.TestCase):
 
 
 class RebuildAndConnectorTests(unittest.TestCase):
+    def test_rebuild_uses_documents_current_at_write_lock(self):
+        from knowledgebase_server import knowledge_route
+
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        with isolated_client(app, root) as client:
+            self._create(client, "notes")
+            self._upload(client, "notes", "one.txt", "first")
+            transaction = knowledge_route._index_transaction
+
+            def after_delete(db, name, status):
+            # Another writer completed its deletion just before BEGIN IMMEDIATE.
+                with closing(sqlite3.connect(root / "info.db")) as writer, writer:
+                    writer.execute("DELETE FROM kb_documents WHERE filename='one.txt'")
+                next((root / "files").rglob("one.txt")).unlink()
+                return transaction(db, name, status)
+
+            with patch.object(knowledge_route, "_index_transaction", after_delete):
+                response = client.post("/knowledgebase/notes/rebuild")
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(client.get("/knowledgebase/notes/docs").json()["documents"], [])
+
+    def test_rebuild_recovers_missing_vector_table_in_one_pass(self):
+        from knowledgebase_server import vector_store
+        from tests.test_vector_store import FakeEmbeddings
+
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        with isolated_client(app, root) as client, patch.object(vector_store, "get_embedding", return_value=FakeEmbeddings()):
+            self._create(client, "notes")
+            self._upload(client, "notes", "one.txt", "first")
+            index = next((root / "knowledgebases").rglob("index.sqlite"))
+            with closing(sqlite3.connect(index)) as db:
+                self.assertTrue(vector_store._load_sqlite_vec(db))
+                db.execute("DROP TABLE chunks_vec")
+            response = client.post("/knowledgebase/notes/rebuild")
+            self.assertEqual(response.status_code, 200, response.text)
+            with closing(sqlite3.connect(index)) as db:
+                self.assertEqual(db.execute("SELECT ready FROM chunks_vec_state").fetchone(), (1,))
+                self.assertTrue(vector_store._load_sqlite_vec(db))
+                self.assertEqual(db.execute("SELECT count(*) FROM chunks_vec").fetchone(), (1,))
+
+    def test_sync_skips_linked_directories_and_hashes_the_bytes_stored(self):
+        from db_server.knowledge_base_repository import get_kb_document
+
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        source, outside = root / "allowed", root / "other"
+        source.mkdir()
+        outside.mkdir()
+        (outside / "excluded.txt").write_bytes(b"excluded")
+        if os.name == "nt":
+            import _winapi
+            _winapi.CreateJunction(str(outside), str(source / "linked"))
+        else:
+            (source / "linked").symlink_to(outside, target_is_directory=True)
+        original = source / "one.txt"
+        original.write_bytes(b"first")
+
+        def during_edit(*args):
+            if args[-1] == "one.txt":
+                original.write_bytes(b"second")
+            return get_kb_document(*args)
+
+        with (
+            isolated_client(app, root) as client,
+            patch.dict(os.environ, {"CONNECTOR_SYNC_ROOTS": str(source)}),
+            patch("connectors.local_sync.get_kb_document", during_edit),
+        ):
+            self._create(client, "notes")
+            reply = client.post("/api/connectors/sync_dir", json={"root": str(source), "kb_name": "notes"})
+            self.assertEqual(reply.status_code, 200, reply.text)
+            docs = client.get("/knowledgebase/notes/docs").json()["documents"]
+            with self.subTest("directory link"):
+                self.assertEqual([doc["filename"] for doc in docs], ["one.txt"])
+            stored = next((root / "files").rglob("one.txt")).read_bytes()
+            digest = next(doc["file_hash"] for doc in docs if doc["filename"] == "one.txt")
+            self.assertEqual(digest, hashlib.sha256(stored).hexdigest())
+
+    def test_webhook_bounds_and_signature_errors(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        with isolated_client(app, root) as client, patch.dict(os.environ, {"FEISHU_WEBHOOK_TOKEN": "fixture"}):
+            url = "/api/connectors/webhook/feishu"
+            cases = [
+                ({"content": iter([b" " * 1024**2, b"x"])}, 413),
+                ({"params": {"timestamp": str(int(time.time())), "nonce": "sample", "msg_signature": "错误"}}, 403),
+                ({"params": {"timestamp": "9" * 400, "nonce": "sample", "msg_signature": "bad"}}, 401),
+            ]
+            for kwargs, status in cases:
+                with self.subTest(status=status):
+                    self.assertEqual(client.post(url, **kwargs).status_code, status)
+
+    def test_signed_webhook_validation_and_replay_across_aliases(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        with isolated_client(app, root) as client, patch.dict(os.environ, {"FEISHU_WEBHOOK_TOKEN": "fixture"}):
+            timestamp = str(int(time.time()))
+
+            def send(platform, payload):
+                body = json.dumps(payload).encode()
+                signed = f"{timestamp}\nsample\nFEISHU\n".encode() + body
+                signature = base64.b64encode(hmac.digest(b"fixture", signed, "sha256")).decode()
+                return client.post("/api/connectors/webhook/" + platform, content=body, params={
+                    "timestamp": timestamp, "nonce": "sample", "msg_signature": signature,
+                })
+
+            for payload in ({"query": "test", "top_k": 0}, {"text": "x" * 501}, {"query": "test", "kb_name": ".."}):
+                with self.subTest(field=list(payload)):
+                    self.assertEqual(send("feishu", payload).status_code, 422)
+            valid = {"query": "hello"}
+            self.assertEqual(send("feishu", valid).status_code, 200)
+            self.assertEqual(send("lark", valid).status_code, 403)
+
     def _create(self, client, name):
         response = client.post("/knowledgebase/create_kb", json={"kb_name": name})
         self.assertEqual(response.status_code, 200, response.text)

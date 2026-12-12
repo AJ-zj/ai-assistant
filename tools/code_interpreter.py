@@ -3,6 +3,7 @@
 from base64 import b64decode
 from contextlib import suppress
 from importlib.util import find_spec
+from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import BoundedSemaphore
@@ -13,6 +14,8 @@ import re
 import shutil
 import subprocess
 import sys
+
+from PIL import Image
 
 from config.setting import MEDIA_DIR, code_sandbox_mode, e2b_api_key
 from auth.security import current_identity
@@ -102,13 +105,18 @@ def _save_e2b_images(results, workspace: Path) -> None:
     saved = 0
     for result in results:
         encoded = result.png
-        if not encoded or len(encoded) > max_encoded_length:
+        if not isinstance(encoded, (str, bytes)) or not encoded or len(encoded) > max_encoded_length:
             continue
         try:
             image = b64decode(encoded, validate=True)
         except ValueError:
             continue
         if len(image) > MAX_MEDIA_BYTES or not image.startswith(_IMAGE_SIGNATURES[".png"]):
+            continue
+        try:
+            with Image.open(BytesIO(image), formats=["PNG"]) as png:
+                png.verify()
+        except (OSError, SyntaxError, ValueError, Image.DecompressionBombError):
             continue
         saved += 1
         (workspace / f"chart-{saved}.png").write_bytes(image)

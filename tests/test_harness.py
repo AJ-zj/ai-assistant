@@ -135,6 +135,27 @@ class HarnessGraphTest(unittest.IsolatedAsyncioTestCase):
 
 
 class HarnessHTTPTest(unittest.TestCase):
+    def test_resume_catalog_uses_paused_scope_without_reverting_session_edit(self):
+        for name in ("before", "after"):
+            self.client.post("/knowledgebase/create_kb", json={"kb_name": name}).raise_for_status()
+        tool = make_tool([])
+        model = ScriptedModel(
+            AIMessage(content="", tool_calls=[call(tool.name, "calc", code="1")]),
+            AIMessage(content="完成"),
+        )
+        with patch("chat.chat_routes.build_agent_graph", side_effect=lambda **kw: build_agent_graph(
+            model=model, **{**kw, "tool_list": [tool]},
+        )):
+            pause = self.events("/chat/agent_chat", {
+                "query": "计算", "kb_scope": ["before"], "approval_mode": "ask_sensitive",
+            })[-1]
+            path = "/chat/sessions/" + pause["session_id"]
+            self.client.patch(path, json={"kb_scope": ["after"]}).raise_for_status()
+            self.events("/chat/approve", {"session_id": pause["session_id"], "decision": "approve"})
+        self.assertIn('"kb_name": "before"', model.seen[-1][0].content)
+        self.assertNotIn('"kb_name": "after"', model.seen[-1][0].content)
+        self.assertEqual(self.client.get(path).json()["kb_scope"], ["after"])
+
     def setUp(self):
         directory = Path(self.enterContext(TemporaryDirectory(prefix="sterlet-harness-")))
         self.enterContext(patch.dict(os.environ, {"SILICONFLOW_API_KEY": ""}))

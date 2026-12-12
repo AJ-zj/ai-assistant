@@ -42,18 +42,10 @@ GROUNDING_CORRECTION = (
 )
 
 
-def _invalid_citation_marks(answer: str, valid_indices: set[int]) -> list[int]:
-    """Citation numbers used in the answer that have no published source."""
-    return [
-        int(number) for number in re.findall(r"\[(\d+)\](?!\()", answer)
-        if int(number) not in valid_indices
-    ]
-
-
-def _strip_invalid_citation_marks(answer: str, valid_indices: set[int]) -> str:
+def _strip_invalid_citation_marks(answer: str, valid_indices: set[str]) -> str:
     return re.sub(
         r"\[(\d+)\](?!\()",
-        lambda match: match.group(0) if int(match.group(1)) in valid_indices else "",
+        lambda match: match.group(0) if match.group(1).lstrip("0") in valid_indices else "",
         answer,
     )
 
@@ -276,7 +268,7 @@ def build_agent_graph(
 
         # Guardrail B: correct at most once per turn when the model answers with
         # fabricated citation marks or knowledge-base claims without any retrieval.
-        valid_indices = {int(c["index"]) for c in state.get("citations", []) if c.get("index") is not None}
+        valid_indices = {str(c["index"]) for c in state.get("citations", []) if c.get("index") is not None}
         executed_tools = {step["tool"] for step in state.get("steps", [])}
         has_kb_docs = (
             not general_only
@@ -284,7 +276,8 @@ def build_agent_graph(
             and "knowledge_search" in {tool.name for tool in active_tools}
         )
         answer_text = _text(reply.content)
-        fabricated_marks = bool(_invalid_citation_marks(answer_text, valid_indices))
+        cleaned = _strip_invalid_citation_marks(answer_text, valid_indices)
+        fabricated_marks = cleaned != answer_text
         ungrounded_claim = (
             has_kb_docs
             and "knowledge_search" not in executed_tools
@@ -306,15 +299,15 @@ def build_agent_graph(
                         llm_span.set_attribute("usage_source" if key == "source" else key, value)
             if reply is None:
                 reply = AIMessage(content="")
-            elif not reply.tool_calls:
-                reply_text = _text(reply.content)
-                cleaned = _strip_invalid_citation_marks(reply_text, valid_indices)
-                if cleaned != reply_text:
-                    if emitted_any:
-                        writer({"type": "token_reset"})
-                    reply = AIMessage(content=cleaned)
-                    writer({"type": "status", "stage": "answering", "message": "正在输出回答"})
-                    writer({"type": "token", "delta": cleaned, "answer": cleaned})
+            answer_text = _text(reply.content)
+            cleaned = _strip_invalid_citation_marks(answer_text, valid_indices)
+        # A correction may call tools. Its eventual answer still needs filtering.
+        if not reply.tool_calls and cleaned != answer_text:
+            if emitted_any:
+                writer({"type": "token_reset"})
+            reply = AIMessage(content=cleaned)
+            writer({"type": "status", "stage": "answering", "message": "正在输出回答"})
+            writer({"type": "token", "delta": cleaned, "answer": cleaned})
         if guarded and reply.tool_calls:
             answer = "重复工具调用已停止，无法继续核实所需信息。"
             writer({"type": "status", "stage": "answering", "message": "正在输出回答"})

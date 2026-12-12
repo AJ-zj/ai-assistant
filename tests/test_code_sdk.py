@@ -18,6 +18,18 @@ PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
 
 class TestCodeSDK(unittest.TestCase):
+    def test_e2b_skips_malformed_images_without_losing_valid_results(self):
+        from tools.code_interpreter import _save_e2b_images
+
+        buffer = BytesIO()
+        Image.new("RGB", (1, 1)).save(buffer, format="PNG")
+        png = b64encode(buffer.getvalue()).decode()
+        with TemporaryDirectory() as directory:
+            workspace = Path(directory)
+            results = [SimpleNamespace(png=value) for value in [b64encode(PNG_SIGNATURE), *([png] * 6)]]
+            _save_e2b_images(results, workspace)
+            self.assertEqual([p.read_bytes() for p in workspace.iterdir()], [buffer.getvalue()] * 5)
+
     def assert_local_rejection(self, code):
         with patch.dict(os.environ, {"CODE_SANDBOX_MODE": "local"}):
             output, items, ok = CodeInterpreter().execute(code)

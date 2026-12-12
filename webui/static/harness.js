@@ -41,6 +41,10 @@ const TRACE_STATES = {
   interrupted: ["已中断", "badge-warning"],
 };
 
+export function sandboxModeLabel(mode) {
+  return { disabled: "已关闭", local: "本地", e2b: "E2B" }[mode] ?? mode ?? "—";
+}
+
 function formatDate(value) {
   const date = new Date(value);
   return value && !Number.isNaN(date.valueOf()) ? dateFormatter.format(date) : "—";
@@ -187,7 +191,7 @@ export function initHarness({ api, el, icon, openDialog, notify, formatTokenUsag
       ["sqlite-vec", sdk.sqlite_vec?.available, "降级运行", `后端 · ${data?.vector_store?.backend ?? "—"}`],
       ["Playwright web_fetch", sdk.playwright?.available, "SDK 未安装", sdk.playwright?.available ? "Playwright SDK 已安装" : "支持普通网页读取"],
       ["Matplotlib", sdk.matplotlib?.available, "未安装", "Python 图表"],
-      ["E2B 沙箱", e2bReady, e2bLabel, `当前模式 · ${sandbox.mode === "e2b" ? "E2B" : "本地"}`],
+      ["E2B 沙箱", e2bReady, e2bLabel, `当前模式 · ${sandboxModeLabel(sandbox.mode)}`],
       ["OpenTelemetry", observability.otel_available, "不可用", `${observability.trace_count ?? 0} 条本地追踪`],
       ["LangSmith", observability.langsmith_configured, sdk.langsmith?.available ? "未启用" : "未安装", "远程运行追踪"],
       ["DashScope / Vision", vision.available, "未就绪", vision.available ? vision.vision_model : dashscopeLabel],

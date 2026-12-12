@@ -22,6 +22,7 @@ services:
       FEISHU_WEBHOOK_TOKEN: "${FEISHU_WEBHOOK_TOKEN:-}"
       FEISHU_WEBHOOK_USER_ID: "${FEISHU_WEBHOOK_USER_ID:-}"
       CODE_SANDBOX_MODE: "${CODE_SANDBOX_MODE:-disabled}"
+      E2B_API_KEY: "${E2B_API_KEY:-}"
     volumes:
       - ./data:/app/data
       - ./knowledgebases:/app/knowledgebases

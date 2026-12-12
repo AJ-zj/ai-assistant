@@ -181,15 +181,17 @@ def rebuild_kb(kb_name: str, db: Db):
     """
     _require_kb(db, kb_name)
     directory = _files_path(kb_name)
-    documents = db.execute(
-        """SELECT filename, file_size, file_hash, chunk_size, overlap
-           FROM kb_documents WHERE owner_id=? AND kb_name=? ORDER BY filename""",
-        (current_owner(), kb_name),
-    ).fetchall()
     staging_root = safe_child_path(FILE_STORAGE_DIR, current_owner())
     staging_root.mkdir(parents=True, exist_ok=True)
     rebuilt, missing = [], []
     with _index_transaction(db, kb_name, 400):
+        documents = db.execute(
+            """SELECT filename, file_size, file_hash, chunk_size, overlap
+               FROM kb_documents WHERE owner_id=? AND kb_name=? ORDER BY filename""",
+            (current_owner(), kb_name),
+        ).fetchall()
+        # Force a fresh vec0 index even when its old readiness flag survived damage.
+        db.execute("UPDATE kb_index.chunks_vec_state SET ready=0")
         for document in documents:
             filename = document["filename"]
             try:

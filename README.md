@@ -110,7 +110,7 @@ python -c "import secrets; print(secrets.token_urlsafe(48))"
 
 默认配置 `CODE_SANDBOX_MODE=disabled` 关闭代码执行。启用 `local` 后，解释器在独立临时目录的受限 Python 子进程中运行计算与绘图，最长运行 30 秒。允许的语法和库调用由白名单控制。可用图形库时，图表通过 `/media` 和 SSE `media` 事件提供。此部署默认用于本机单用户环境。子进程与服务使用同一系统账户，部署给不受信任的多用户时应使用独立的操作系统隔离。
 
-本地模式可用 NumPy 和 Pandas 分析内存数据，并用 Matplotlib 生成 PNG 图表。使用 E2B 云沙箱时，先安装 `e2b-code-interpreter`，再配置 `CODE_SANDBOX_MODE=e2b` 和 `E2B_API_KEY`。该模式会将待执行的代码发送到 E2B。
+本地模式可用 NumPy 和 Pandas 分析内存数据，并用 Matplotlib 生成 PNG 图表。`requirements.txt` 已包含 E2B SDK。启用云沙箱需配置 `CODE_SANDBOX_MODE=e2b` 和 `E2B_API_KEY`。该模式会将待执行的代码发送到 E2B。
 
 ## 结构化日志、限流与健康探针
 
@@ -125,7 +125,7 @@ python -c "import secrets; print(secrets.token_urlsafe(48))"
 ## 企业连接器
 
 - `POST /api/connectors/sync_dir` 接收 `root`（`CONNECTOR_SYNC_ROOTS` 白名单下的路径）、`kb_name`、`chunk_size`、`overlap`，按文件 SHA-256 增量跳过未修改文件，复用上传时的双重文件头校验与索引流程，并写入 `connector_sync` 审计。越界路径返回 400/403。
-- `POST /api/connectors/webhook/{platform}` 支持 `wecom`/`wechat`/`wechat_work` 与 `feishu`/`lark`。回调不依赖浏览器会话，而是校验平台的 Token、时间戳（±300 秒）与 `timestamp\nnonce\n平台\n + body` 的 HMAC-SHA256 签名（Base64），未配置密钥返回 401、验签失败返回 403。验签后在对应租户上下文中检索知识库，返回文本与编号来源引用。
+- `POST /api/connectors/webhook/{platform}` 支持 `wecom`/`wechat`/`wechat_work` 与 `feishu`/`lark`。回调不依赖浏览器会话，服务端校验平台的 Token、时间戳（±300 秒）与 `timestamp\nnonce\n平台\n + body` 的 HMAC-SHA256 签名（Base64）。请求体上限为 1 MiB，超过返回 413。未配置密钥返回 401，验签失败或有效期内重复提交同一签名返回 403。验签后在对应租户上下文中检索知识库，返回文本与编号来源引用。
 
 ## 容器与交付
 

@@ -6,7 +6,7 @@ startup) so disposable test clients never inherit another tenant's traffic.
 
 import threading
 import time
-from collections import defaultdict, deque
+from collections import OrderedDict, deque
 
 from fastapi.responses import JSONResponse
 from starlette._utils import get_route_path
@@ -31,7 +31,7 @@ class SlidingWindowLimiter:
     def __init__(self, limit: int | None = None, window_seconds: float = 60.0):
         self._limit = limit
         self._window = window_seconds
-        self._hits = defaultdict(deque)
+        self._hits = OrderedDict()
         self._lock = threading.Lock()
 
     def reset(self) -> None:
@@ -40,17 +40,21 @@ class SlidingWindowLimiter:
 
     def check(self, key: str, *, now: float | None = None) -> tuple[bool, int]:
         """Return ``(allowed, retry_after_seconds)`` for one request."""
-        now = time.monotonic() if now is None else now
         limit = configured_limit() if self._limit is None else self._limit
-        cutoff = now - self._window
         with self._lock:
-            hits = self._hits[key]
+            now = time.monotonic() if now is None else now
+            cutoff = now - self._window
+            # Buckets are ordered by last accepted request, including across threads.
+            while self._hits and next(iter(self._hits.values()))[-1] <= cutoff:
+                self._hits.popitem(last=False)
+            hits = self._hits.setdefault(key, deque())
             while hits and hits[0] <= cutoff:
                 hits.popleft()
             if len(hits) >= limit:
                 retry_after = max(1, int(hits[0] + self._window - now + 0.999))
                 return False, retry_after
             hits.append(now)
+            self._hits.move_to_end(key)
             return True, 0
 
 

@@ -603,6 +603,8 @@ async def approve(body: ApprovalRequest, request: Request):
         interruption, state = pending
         if body.interrupt_id is not None and interruption.id != body.interrupt_id:
             raise HTTPException(status_code=409, detail="审批请求已变更，请刷新后重试")
+        # A PATCH during the pause applies to future turns, not this checkpoint.
+        session = {**session, "kb_scope": state.get("kb_scope", session["kb_scope"])}
         turn = dict(state["turn"])
         turn["audit_action"] = "chat_approve"
         decision = body.model_dump(include={"decision", "edited_args", "reason"})

@@ -552,7 +552,8 @@ def _native_vector_scores(
     try:
         count = db.execute("SELECT COUNT(*) FROM chunks_vec").fetchone()[0]
         if not count:
-            return {}
+            # The derived table can be empty even when the original vectors survived.
+            return None
         requested = count if max_hits is None else min(count, max_hits + 1)
         embedding = vector.tobytes()
         while requested <= _VEC_K_LIMIT:

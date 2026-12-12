@@ -1,6 +1,7 @@
 """Incremental local-directory ingestion into an owned knowledge base."""
 
 import hashlib
+import os
 import sqlite3
 from pathlib import Path
 
@@ -50,6 +51,16 @@ def _resolve_sync_root(candidate: str) -> Path:
     return path
 
 
+def _source_files(source: Path):
+    for directory, subdirs, files in source.walk():
+        # Windows junctions are traversed even with follow_symlinks=False.
+        subdirs[:] = [name for name in subdirs if not name.startswith(".") and not (directory / name).is_junction()]
+        for name in files:
+            path = directory / name
+            if not name.startswith(".") and not path.is_symlink() and path.is_file():
+                yield path
+
+
 @router.post("/sync_dir")
 def sync_dir(request: SyncDirRequest, db: sqlite3.Connection = Db):
     source = _resolve_sync_root(request.root)
@@ -63,11 +74,7 @@ def sync_dir(request: SyncDirRequest, db: sqlite3.Connection = Db):
     updated = 0
     failed = []
     seen = set()
-    for path in sorted(source.rglob("*")):
-        if path.is_symlink() or not path.is_file() or any(
-            part.startswith(".") for part in path.relative_to(source).parts
-        ):
-            continue
+    for path in sorted(_source_files(source)):
         if path.suffix.lower() not in SUPPORTED_EXTENSIONS:
             continue
         scanned += 1
@@ -77,15 +84,17 @@ def sync_dir(request: SyncDirRequest, db: sqlite3.Connection = Db):
             continue
         seen.add(filename)
         try:
-            if path.stat().st_size > MAX_UPLOAD_FILE_BYTES:
-                raise HTTPException(413, "单个文件不能超过 50 MiB")
             with path.open("rb") as handle:
-                digest = hashlib.file_digest(handle, "sha256").hexdigest()
+                if path.resolve(strict=True) != path or not os.path.samestat(path.lstat(), os.fstat(handle.fileno())):
+                    raise ValueError("同步文件路径已变更")
+                content = handle.read(MAX_UPLOAD_FILE_BYTES + 1)
+            if len(content) > MAX_UPLOAD_FILE_BYTES:
+                raise HTTPException(413, "单个文件不能超过 50 MiB")
+            digest = hashlib.sha256(content).hexdigest()
             previous = get_kb_document(db, request.kb_name, filename)
             if previous is not None and previous["file_hash"] == digest:
                 skipped += 1
                 continue
-            content = path.read_bytes()
             validate_document(filename, content)
             from tempfile import TemporaryDirectory
 

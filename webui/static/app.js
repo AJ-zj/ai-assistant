@@ -1,6 +1,6 @@
 import { initChat } from "./chat.js";
 import { initKnowledge } from "./knowledge.js";
-import { initHarness } from "./harness.js";
+import { initHarness, sandboxModeLabel } from "./harness.js";
 import { initMemory } from "./memory.js";
 import { accountFetch, initAccount } from "./auth.js";
 
@@ -329,7 +329,7 @@ function renderSystemDetails(content, data) {
     ["Checkpointer", harnessStatus.checkpointer ?? "—"],
     ["默认上下文预算", harnessStatus.context_budget_tokens == null ? "—" : `${harnessStatus.context_budget_tokens} tokens`],
     ["向量引擎", [vector.backend, vector.version].filter(Boolean).join(" · ") || "—"],
-    ["沙箱模式", { disabled: "已关闭", local: "本地", e2b: "E2B" }[sandbox.mode] ?? sandbox.mode ?? "—"],
+    ["沙箱模式", sandboxModeLabel(sandbox.mode)],
     ["OpenTelemetry", observability.otel_available ? `可用 · ${observability.trace_count ?? 0} 条本地追踪` : "不可用"],
     ["LangSmith", observability.langsmith_configured ? "已启用" : "未启用"],
     ["DashScope / Vision", vision.available ? `可用 · ${vision.vision_model ?? "—"}` : "未就绪"],

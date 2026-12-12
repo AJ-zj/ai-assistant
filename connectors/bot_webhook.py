@@ -9,6 +9,7 @@ import time
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
 from auth.security import Identity, service_context
@@ -16,11 +17,14 @@ from config.setting import get_env
 from db_server.audit_repository import record
 from db_server.base import connect_db
 from db_server.knowledge_base_repository import get_kb_from_db
+from knowledgebase_server.loader.load import validate_path_component
 from knowledgebase_server.vector_store import search_all_kbs_docs, search_kb_docs
 
 router = APIRouter(prefix="/api/connectors", tags=["Connectors"])
 _LOG = logging.getLogger(__name__)
 _MAX_AGE_SECONDS = 300
+_MAX_BODY_BYTES = 1024 * 1024
+_MAX_QUERY_LENGTH = 500
 _PLATFORMS = {
     "wecom": ("WECOM", "X-WeCom-Timestamp", "X-WeCom-Nonce", "X-WeCom-Signature"),
     "wechat": ("WECOM", "X-WeCom-Timestamp", "X-WeCom-Nonce", "X-WeCom-Signature"),
@@ -31,7 +35,7 @@ _PLATFORMS = {
 
 
 class WebhookRequest(BaseModel):
-    query: str = Field(default="", max_length=500)
+    query: str = Field(default="", max_length=_MAX_QUERY_LENGTH)
     kb_name: str | None = Field(default=None, max_length=50)
     top_k: int = Field(default=3, ge=1, le=10)
 
@@ -44,7 +48,7 @@ def _header(request: Request, names: tuple[str, ...], query_name: str) -> str:
     return request.query_params.get(query_name, "")
 
 
-def _verify(platform: str, body: bytes, request: Request) -> str:
+def _verify(platform: str, body: bytes, request: Request) -> tuple[str, str, int]:
     prefix, timestamp_header, nonce_header, signature_header = _PLATFORMS[platform]
     token = get_env(f"{prefix}_WEBHOOK_TOKEN")
     if not token:
@@ -56,17 +60,29 @@ def _verify(platform: str, body: bytes, request: Request) -> str:
     if not (timestamp and nonce and signature):
         raise HTTPException(401, "缺少 Webhook 签名参数")
     try:
-        age = abs(time.time() - int(timestamp))
-    except ValueError:
+        signed_at = int(timestamp)
+        age = abs(time.time() - signed_at)
+    except (ValueError, OverflowError):
         raise HTTPException(401, "Webhook 时间戳无效") from None
     if age > _MAX_AGE_SECONDS:
         raise HTTPException(403, "Webhook 签名已过期")
     message = f"{timestamp}\n{nonce}\n{prefix}\n".encode() + body
     expected = base64.b64encode(hmac.new(token.encode(), message, hashlib.sha256).digest()).decode()
-    if not hmac.compare_digest(expected, signature):
+    if not signature.isascii() or not hmac.compare_digest(expected, signature):
         raise HTTPException(403, "Webhook 签名校验失败")
     user_id = get_env(f"{prefix}_WEBHOOK_USER_ID") or "default"
-    return user_id
+    return user_id, hashlib.sha256(signature.encode()).hexdigest(), signed_at + _MAX_AGE_SECONDS
+
+
+def _claim_callback(db, fingerprint: str, expires_at: int) -> None:
+    # Share the replay window across workers and platform aliases. Store no credentials.
+    db.execute("""CREATE TABLE IF NOT EXISTS webhook_receipts (
+        fingerprint TEXT PRIMARY KEY, expires_at INTEGER NOT NULL
+    )""")
+    db.execute("DELETE FROM webhook_receipts WHERE expires_at < ?", (time.time(),))
+    inserted = db.execute("INSERT OR IGNORE INTO webhook_receipts VALUES (?, ?)", (fingerprint, expires_at))
+    if not inserted.rowcount:
+        raise HTTPException(403, "Webhook 请求已处理")
 
 
 def _payload_query(payload: dict, explicit: str) -> str:
@@ -108,21 +124,37 @@ async def webhook(platform: str, request: Request):
     platform = platform.lower()
     if platform not in _PLATFORMS:
         raise HTTPException(404, "不支持的机器人平台")
-    body = await request.body()
-    user_id = _verify(platform, body, request)
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > _MAX_BODY_BYTES:
+            raise HTTPException(413, "Webhook 请求体过大")
+        body.extend(chunk)
+    user_id, fingerprint, expires_at = _verify(platform, bytes(body), request)
     try:
         payload = json.loads(body or b"{}")
-    except (ValueError, UnicodeDecodeError):
+    except (ValueError, RecursionError):
         raise HTTPException(400, "Webhook 请求体不是有效 JSON") from None
     if not isinstance(payload, dict):
         raise HTTPException(400, "Webhook 请求体必须是 JSON 对象")
-    candidate = WebhookRequest(**{key: payload[key] for key in WebhookRequest.model_fields if key in payload})
-    query = _payload_query(payload, candidate.query)
+    try:
+        candidate = WebhookRequest.model_validate(payload)
+        if candidate.kb_name is not None:
+            validate_path_component(candidate.kb_name)
+        query = _payload_query(payload, candidate.query)
+        if len(query) > _MAX_QUERY_LENGTH:
+            raise ValueError
+    except ValueError:
+        raise HTTPException(422, "Webhook 请求参数无效") from None
+    return await run_in_threadpool(_retrieve, platform, user_id, candidate, query, fingerprint, expires_at)
+
+
+def _retrieve(platform: str, user_id: str, candidate: WebhookRequest, query: str, fingerprint: str, expires_at: int):
     prefix = _PLATFORMS[platform][0]
     identity = Identity(user_id, f"webhook-{prefix.lower()}", "user")
 
     with service_context(identity):
         with connect_db() as db:
+            _claim_callback(db, fingerprint, expires_at)
             kb_name = _owned_kb_name(db, candidate.kb_name)
             record(db, "webhook_query", "knowledge_base", kb_name)
         if kb_name is None:
