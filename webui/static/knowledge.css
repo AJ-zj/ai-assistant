@@ -461,6 +461,15 @@
   background: var(--canvas);
 }
 
+.kb-cited-chunk {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.kb-cited-chunk h3 {
+  color: var(--accent-ink);
+}
+
 .kb-result-heading {
   display: flex;
   justify-content: space-between;

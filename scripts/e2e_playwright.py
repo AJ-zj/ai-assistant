@@ -2,8 +2,8 @@
 
 Starts the production ASGI app in an isolated temporary workspace on a free
 random port (never 6605). Only the chat model is stubbed; the browser, frontend
-JavaScript, FastAPI, SQLite, BM25 retrieval, SSE citations and audit trail are
-all real. The run fails on any page error or console.error.
+JavaScript, FastAPI, SQLite, BM25 retrieval, SSE citations, local plotting and
+audit trail are all real. The run fails on any page error or console.error.
 """
 
 import os
@@ -16,15 +16,17 @@ import time
 from pathlib import Path
 from urllib.request import urlopen
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
 PROJECT = Path(__file__).resolve().parents[1]
 _SERVER_TEMPLATE = '''\
-import sys
-from pathlib import Path
-
 from langchain_core.messages import AIMessage, ToolMessage
 from agent.graph import build_agent_graph
+
+
+def tool_call(name, **args):
+    return AIMessage(content="", tool_calls=[{"id": name + "-1", "name": name, "args": args}])
+
 
 class OfflineModel:
     """Only the LLM is stubbed; retrieval, SSE and persistence stay real."""
@@ -34,11 +36,32 @@ class OfflineModel:
     async def ainvoke(self, messages):
         last = messages[-1]
         if isinstance(last, ToolMessage):
+            if last.name == "code_interpreter":
+                return AIMessage(content=last.content.splitlines()[0] + " [1] [2]。")
+            if "工作表：云资源月度成本" in last.content:
+                # Use only the two retrieved Markdown tables, never the workbook on disk.
+                rows = [line.strip("|").split("|") for line in last.content.splitlines() if line.startswith("|")]
+                costs = [[float(v) for v in row[1:]] for row in rows if row[0].strip().isdigit()]
+                minutes = [int(row[2]) for row in rows if row[0].strip().startswith("INC-2026-")]
+                if len(costs) != 9 or len(minutes) != 8:
+                    return AIMessage(content="未取全两个工作表")
+                return tool_call("code_interpreter", code=f"""
+import pandas as pd
+import matplotlib.pyplot as plt
+monthly = list(pd.DataFrame({costs}).sum(axis=1))
+growth = [round((monthly[i] / monthly[i-1] - 1) * 100, 2) for i in range(1, 9)]
+print("合计", round(sum(monthly), 1), "万元，最高环比", max(growth), "%，平均 MTTR", sum({minutes}) / 8, "分钟")
+plt.plot(list(range(1, 10)), monthly, marker="o")
+plt.title("2026 Monthly Cost (CNY 10,000)")
+plt.savefig("monthly.png")
+""")
+            if "战情室" in last.content:
+                return AIMessage(content="战情室与复盘流程见手册 [1]。")
             return AIMessage(content="员工可以提前提交年假申请 [1]。")
-        return AIMessage(
-            content="",
-            tool_calls=[{"id": "search-1", "name": "knowledge_search", "args": {"query": "年假"}}],
-        )
+        if "MTTR" in str(last.content):
+            return tool_call("knowledge_search", query="云资源月度成本", queries=["故障复盘记录"])
+        query = "战情室" if "战情室" in str(last.content) else "年假"
+        return tool_call("knowledge_search", query=query)
 
 import chat.chat_routes as chat_routes
 chat_routes.build_agent_graph = lambda **kwargs: build_agent_graph(model=OfflineModel(), **kwargs)
@@ -71,6 +94,77 @@ def _wait_for_health(base: str, process: subprocess.Popen) -> None:
     raise TimeoutError(f"server did not become healthy: {last_error}")
 
 
+def _check_demo(page) -> None:
+    name = "研发与运维规范"
+    demo = PROJECT / "samples" / "demo_kb" / name
+    pdf = demo / "服务SLA与故障分级手册.pdf"
+    workbook = demo / "季度运维成本与故障台账.xlsx"
+    page.locator("#kb-create").click()
+    modal = page.locator("dialog[open]")
+    modal.locator('input[type="text"]').fill(name)
+    modal.get_by_role("button", name="创建知识库").click()
+    upload = page.locator("#kb-upload")
+    upload.locator('input[type="file"]').set_input_files([pdf, workbook])
+    upload.get_by_role("button", name="上传并建立索引").click()
+    expect(upload.get_by_text("上传成功", exact=True)).to_have_count(2, timeout=30000)
+
+    for filename, label in ((pdf.name, "第 3 页"), (workbook.name, "工作表 2 · 故障复盘记录")):
+        row = page.get_by_role("row").filter(has_text=filename)
+        row.get_by_role("button", name="查看切片").click()
+        expect(modal.locator(".kb-result-heading").filter(has_text=label).first).to_be_visible()
+        modal.get_by_role("button", name="关闭").click()
+
+    form = page.locator("#kb-retrieval")
+    expect(form.locator("select")).to_have_value("hybrid")
+    expect(form.locator("#kb-rerank")).to_be_checked()
+    form.get_by_label("测试问题").fill("战情室")
+    form.get_by_role("button", name="运行检索").click()
+    hit = page.locator("#knowledge-view .kb-result").first
+    expect(hit.locator(".kb-result-heading")).to_contain_text("第 3 页")
+    expect(hit.locator('[data-score="vector_score"] strong')).to_have_text("—")
+    for metric in ("bm25_score", "rerank_score"):
+        if float(hit.locator(f'[data-score="{metric}"] strong').inner_text()) <= 0:
+            raise AssertionError(f"missing {metric} for 战情室")
+
+    page.click("#new-chat")
+    expect(page.locator("#welcome-scope")).to_contain_text(f"{name}（2 个文档）")
+    page.locator("#kb-scope").select_option(name)
+    examples = page.locator("#demo-prompts")
+    examples.locator(".demo-more").click()
+    modal.get_by_role("button", name="网关错误预算").click()
+    expect(page.locator("#composer-input")).to_have_value(examples.locator(".demo-chip").first.get_attribute("data-prompt"))
+    examples.get_by_role("button", name="战情室与复盘").click()
+    expect(page.locator("#kb-scope")).to_have_value(name)
+    page.click("#composer-submit")
+    page.locator(".inline-citation").first.click(timeout=40000)
+    card = page.locator(".citation-card.citation-highlight")
+    expect(card.locator(".citation-page")).to_have_text("第 3 页")
+    card.locator(".citation-locate").click()
+    cited = modal.locator(".kb-cited-chunk")
+    expect(cited).to_contain_text("战情室")
+    expect(cited).to_be_in_viewport()
+    modal.get_by_role("button", name="关闭").click()
+
+    page.click("#new-chat")
+    examples.locator(".demo-more").click()
+    modal.get_by_role("button", name="成本趋势与故障").click()
+    page.click("#composer-submit")
+    page.get_by_role("button", name="批准执行").click(timeout=40000)
+    expect(page.locator(".markdown-body").last).to_contain_text(
+        "合计 777.0 万元，最高环比 16.98 %，平均 MTTR 32.0 分钟", timeout=40000,
+    )
+    sheet = page.locator(".citation-card").filter(has_text="工作表 2 · 故障复盘记录")
+    sheet.locator(".citation-locate").click()
+    expect(cited).to_contain_text("INC-2026-08")
+    modal.get_by_role("button", name="关闭").click()
+    page.locator(".media-preview").click()
+    image = modal.locator(".media-enlarged")
+    expect(image).to_be_visible()
+    if not image.evaluate("async image => { await image.decode(); return image.naturalWidth > 0; }"):
+        raise AssertionError("generated chart could not be decoded")
+    modal.get_by_role("button", name="关闭").click()
+
+
 def _run_browser(base: str, token_holder: list, document: Path) -> list[str]:
     issues: list[str] = []
     with sync_playwright() as playwright:
@@ -83,7 +177,7 @@ def _run_browser(base: str, token_holder: list, document: Path) -> list[str]:
         def on_request_failed(request):
             # The frontend cancels the SSE reader after the done frame; this is
             # an expected stream teardown, not a failed request.
-            if "chat/agent_chat" in request.url and "ERR_ABORTED" in str(request.failure):
+            if ("chat/agent_chat" in request.url or "chat/approve" in request.url) and "ERR_ABORTED" in str(request.failure):
                 return
             issues.append(f"requestfailed: {request.url} {request.failure}")
 
@@ -152,6 +246,7 @@ def _run_browser(base: str, token_holder: list, document: Path) -> list[str]:
             page.wait_for_timeout(400)
             if page.locator('.kb-book[data-name="员工制度"]').count():
                 issues.append("deleted knowledge base is still listed")
+            _check_demo(page)
         except Exception as exc:
             issues.append(f"browser exception: {exc}")
             try:
@@ -184,9 +279,10 @@ def main() -> int:
             "SILICONFLOW_API_KEY": "",
             "OPENAI_API_KEY": "",
             "DASHSCOPE_API_KEY": "",
+            "E2B_API_KEY": "",
             "LANGSMITH_TRACING": "false",
             "MCP_ENABLED": "false",
-            "CODE_SANDBOX_MODE": "disabled",
+            "CODE_SANDBOX_MODE": "local",
             "MIN_FREE_DISK_MB": "0",
             "CORS_ALLOW_ORIGINS": f"http://127.0.0.1:{port},http://localhost:{port}",
         }

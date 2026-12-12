@@ -33,6 +33,11 @@ def chunk_key(hit: dict) -> tuple:
     return tuple(hit.get(field) for field in ("kb_name", "sources", "page", "chunk_index"))
 
 
+def retrieval_text(content: str, sheet: str | None) -> str:
+    """Make a worksheet searchable by its title without changing the quoted cells."""
+    return f"{sheet}\n{content}" if sheet else content
+
+
 def _features(text: str) -> tuple[str, dict[str, int]]:
     tokens = []
     positions = {}
@@ -121,7 +126,7 @@ def rerank_hits(
         if key not in unique or hit.get("relevance_score", 0.0) > unique[key].get("relevance_score", 0.0):
             unique[key] = hit
     candidates = list(unique.values())
-    documents = [hit["page_contents"] for hit in candidates]
+    documents = [retrieval_text(hit["page_contents"], hit.get("sheet")) for hit in candidates]
     queries = [query, *alternate_queries]
     api_key = get_env("SILICONFLOW_API_KEY") if online else ""
     scores = None

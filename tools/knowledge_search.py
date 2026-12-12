@@ -149,6 +149,7 @@ class KnowledgeSearch:
             ])
             citations.append({
                 "index": index, "kb_name": name, "source": source, "page": page,
+                "chunk_index": result.get("chunk_index"),
                 "score": score, "relevance_score": relevance, "rerank_score": rerank_score, "snippet": content[:300],
                 **({"sheet": sheet} if sheet else {}),
             })

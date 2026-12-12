@@ -203,6 +203,7 @@ const chat = initChat({
   ...shared,
   accountFetch,
   onSessionOpen: () => showView("chat"),
+  previewCitation: (cite) => knowledge.previewCitation(cite),
   onDataChanged: () => void refreshStatus(),
 });
 const knowledge = initKnowledge({
@@ -217,6 +218,7 @@ const memory = initMemory({ ...shared, onChanged: () => refreshStatus(true) });
 for (const name of Object.keys(views)) {
   byId(`nav-${name}`).addEventListener("click", () => showView(name));
 }
+byId("welcome-knowledge").addEventListener("click", () => showView("knowledge"));
 
 async function refreshScope() {
   try {
@@ -369,6 +371,7 @@ async function enterWorkspace() {
     await startAccount();
     workspace.hidden = false;
     void chat.loadSessions();
+    void chat.loadExamples();
     void refreshScope();
     void refreshStatus();
     const refreshWhenVisible = () => {

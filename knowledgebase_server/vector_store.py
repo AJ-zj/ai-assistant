@@ -28,7 +28,7 @@ from db_server import base
 from db_server.knowledge_base_repository import READABLE_DOCUMENT
 from config.setting import DEFAULT_BASE_URL, KB_DIR, TIME_OUT, get_env, relevance_threshold
 from .loader.load import safe_filename, validate_path_component
-from .reranker import chunk_key, rerank_hits
+from .reranker import chunk_key, rerank_hits, retrieval_text
 
 SearchMode = Literal["hybrid", "vector", "bm25"]
 _INDEX_NAME = "index.sqlite"
@@ -167,9 +167,9 @@ def _connect(index: Path, *, readonly: bool = False):
 
 
 @contextmanager
-def attached_index(db: sqlite3.Connection, kb_name: str):
+def attached_index(db: sqlite3.Connection, kb_name: str, *, kb_dir: str | Path | None = None):
     """Attach the index to the caller's active metadata write transaction."""
-    db.execute("ATTACH DATABASE ? AS kb_index", (str(_index_path(kb_name)),))
+    db.execute("ATTACH DATABASE ? AS kb_index", (str(_index_path(kb_name, kb_dir=kb_dir)),))
     try:
         with db:
             _ensure_tables(db, "kb_index")
@@ -228,7 +228,7 @@ def _embed_documents(docs: list[Document], embeddings: Embeddings | None) -> lis
         if model is not None:
             result = []
             for start in range(0, len(docs), 32):
-                texts = [doc.page_content for doc in docs[start:start + 32]]
+                texts = [retrieval_text(doc.page_content, doc.metadata.get("sheet")) for doc in docs[start:start + 32]]
                 batch = model.embed_documents(texts)
                 if len(batch) != len(texts):
                     raise ValueError("向量数量与文本数量不一致")
@@ -249,7 +249,7 @@ def prepare_documents(
     vectors = [None] * len(docs) if lexical_only else _embed_documents(docs, embeddings)
     for i, (doc, vector) in enumerate(zip(docs, vectors)):
         source = str(doc.metadata.get("source", ""))
-        counts = Counter(tokenize(doc.page_content))
+        counts = Counter(tokenize(retrieval_text(doc.page_content, doc.metadata.get("sheet"))))
         rows.append((
             safe_filename(source) if source else "",
             source,

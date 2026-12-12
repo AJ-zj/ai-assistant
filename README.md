@@ -56,7 +56,32 @@ python -c "import secrets; print(secrets.token_urlsafe(48))"
 - `POST /knowledgebase/search_kb` 或 `POST /knowledgebase/search_all_kbs` 接受 `query`、`top_k` 和 `mode`。`hybrid` 用 RRF 合并 BM25 和向量排名，也可选 `bm25` 或 `vector`。默认附带 `rerank_score`。传 `rerank: false` 可关闭精排，未配置 SiliconFlow 密钥或精排服务失败时使用离线精排。
 - `GET /knowledgebase/list_kbs` 返回文档和切片数量。`GET /knowledgebase/{kb_name}/docs` 列出文档，`GET /knowledgebase/{kb_name}/docs/{filename}/chunks` 支持 `limit` 和 `offset`。
 
-原始文件保存在 `data/`，每个知识库索引保存在 `knowledgebases/<kb_name>/index.sqlite`，元数据和会话保存在 `db_server/data/info.db`。升级时会迁移旧元数据，并为 `data/` 中仍存在的旧原件重建 BM25 索引。重新上传旧文件可以补建向量。仅剩旧 Chroma 索引的文档需要找回原件后重新上传。
+原始文件保存在 `data/<owner>/<kb_name>/`，每个知识库索引保存在 `knowledgebases/<owner>/<kb_name>/index.sqlite`，元数据和会话保存在 `db_server/data/info.db`。升级时会迁移旧元数据，并为 `data/` 中仍存在的旧原件重建 BM25 索引。重新上传旧文件可以补建向量。仅剩旧 Chroma 索引的文档需要找回原件后重新上传。
+
+### 快速生成并导入企业示例知识库
+
+[示例目录](samples/demo_kb/) 已包含 7 份虚构的企业文档，可直接导入。先在工作台注册账号，再从项目根目录运行下面的命令。首位管理员的用户 ID 是 `default`，其他账号需加 `--owner 用户ID`，可通过登录后的 `GET /api/auth/me` 查看 `user_id`。
+
+```powershell
+python scripts/seed_demo_kb.py
+```
+
+- 配置了 `SILICONFLOW_API_KEY` 时，导入会像上传一样把切片发给向量服务。命令会打印各库的切片数、向量数和实际使用的索引。没有密钥或指定 `--offline` 时仅建 BM25 索引。以后可配置密钥重新导入来补建向量。
+- 普通重跑会覆盖同名示例文档，保留原有文档权限和额外文件。**加 `--reset` 会清空该用户的「研发与运维规范」和「产品与售后规范」再导入，包括两库中自行添加的文档和权限。**
+- 想单独试用，可同时指定 `--db-path`、`--kb-dir` 和 `--file-dir` 指向独立的测试位置。空测试库可加 `--allow-missing-owner` 跳过用户校验，该选项不会创建账号。只有需要重新生成示例文件时才运行 `python scripts/generate_demo_kb.py`。
+
+刷新工作台，在「知识库中心」确认研发库有 4 份文档、产品库有 3 份。选中研发库，在「召回调试实验室」用默认的 Hybrid 和精排搜索“战情室召集和复盘时限”，核对第 3 页、BM25 和精排得分。未建向量或向量服务不可用时，向量得分显示为 `—`。
+
+「智能对话」需要可用的对话模型。`--offline` 只影响导入。新建对话后可点选示例提问，或从 [10 道题和核对要点](samples/demo_kb/demo_prompts.json) 复制。点击回答中的 `[1]` 会高亮对应来源，再打开切片可核对原文。
+
+| 选择范围 | 可直接提问 | 核对要点 |
+| --- | --- | --- |
+| 研发与运维规范 | P0 的响应和止血时限分别多久？恢复后何时提交 Five-Whys 报告？请分别引用页码。 | 手册第 1、3 页，5 分钟、30 分钟和 48 小时 |
+| 产品与售后规范 | 根据 Word 审批表，退款 2000 元、20000 元和 20001 元各由谁审批？ | 一线客服主管、客服总监、财务与 VP 会签 |
+| 全部知识库 | 网关月度错误预算消耗 85%，客户月可用性 99.90%。发布要怎么处理？客户能申请多少抵扣，何时申请？请分别引用两个库。 | 冻结非紧急发布，抵扣当月服务时长的 10%，次月 5 个工作日内提交工单 |
+| 研发与运维规范 | 从云资源月度成本表提取 2026 年 1–9 月五项费用。用代码解释器按月求和、算环比并画折线图。核对月份齐全后再计算。 | 合计 777 万元，9 月最高，为 115.1 万元 |
+
+画图前，按下文「代码解释器」启用本地或 E2B 沙箱。在审批卡片核对代码后再执行。沙箱用检索到的表格数字计算，不能直接读取知识库里的 Excel 原件。如果检索结果缺行，可在对话框附上原表再试。
 
 向量检索优先使用 `sqlite-vec`。扩展不可用时，NumPy 会继续使用 SQLite 中已保存的向量。`GET /api/status` 可查看向量后端、代码沙箱和 SDK 状态。
 

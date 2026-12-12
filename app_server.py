@@ -148,6 +148,14 @@ async def api_root():
     return {"message": "AI知识库服务运行成功 ✅"}
 
 
+@app.get("/api/demo-prompts", response_class=FileResponse)
+def demo_prompts():
+    return FileResponse(
+        Path(__file__).resolve().parent / "samples" / "demo_kb" / "demo_prompts.json",
+        media_type="application/json",
+    )
+
+
 def _database_health() -> dict:
     try:
         with connect_db() as db:

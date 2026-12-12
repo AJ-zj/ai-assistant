@@ -168,7 +168,7 @@ svg { display: block; inline-size: 20px; block-size: 20px; flex: none; stroke: c
 .welcome-mark { inline-size: 65px; block-size: 65px; border: 1px solid #8475eb; border-radius: 20px; box-shadow: 0 10px 27px #5545c347, inset 0 1px 1px #ffffff65; }
 .welcome-mark svg { inline-size: 47px; block-size: 47px; }
 .chat-welcome h1 { font-size: clamp(29px, 4.4vw, 45px); line-height: 1.22; font-weight: 760; letter-spacing: -.045em; margin: 3px 0 10px; }
-.chat-welcome > p { font-size: 14px; color: var(--muted); margin: 0; line-height: 1.65; }
+.chat-welcome > p { font-size: 14px; color: var(--muted); margin: 0; line-height: 1.65; overflow-wrap: anywhere; }
 .capability-list { display: flex; justify-content: center; flex-wrap: wrap; gap: 7px; list-style: none; padding: 0; margin: 19px 0 31px; }
 .capability-list li { display: inline-flex; align-items: center; gap: 5px; padding: 5px 9px; background: var(--surface); color: var(--muted); border: 1px solid var(--line); border-radius: 999px; font-size: 11px; font-weight: 600; }
 .capability-list svg { inline-size: 13px; block-size: 13px; color: var(--accent-ink); }
@@ -184,6 +184,13 @@ svg { display: block; inline-size: 20px; block-size: 20px; flex: none; stroke: c
 .prompt-blue { --prompt-ink: #285da5; --prompt-surface: #eaf2ff; }
 .prompt-green { --prompt-ink: var(--success); --prompt-surface: var(--success-soft); }
 [data-theme="dark"] .prompt-blue { --prompt-ink: #9bbdff; --prompt-surface: #22354d; }
+.demo-prompts { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 8px; margin-block-start: 18px; color: var(--muted); font-size: 12px; }
+.demo-prompts button { min-block-size: 32px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); color: var(--accent-ink); }
+.demo-prompts button:hover { background: var(--accent-soft); border-color: var(--accent); }
+.demo-prompts .demo-more { border-color: transparent; background: transparent; font-weight: 650; }
+.demo-questions { display: grid; gap: 8px; }
+.demo-questions .prompt-card { grid-template-columns: minmax(0, 1fr); gap: 5px; }
+.demo-questions .prompt-card span { font-size: 13px; color: var(--muted); line-height: 1.6; overflow-wrap: anywhere; }
 
 .composer-dock { flex: none; padding: 8px 24px 12px; }
 .composer { inline-size: min(100%, 766px); margin-inline: auto; padding: 10px 11px 8px; background: var(--surface); border: 1px solid var(--line-strong); border-radius: 16px; box-shadow: var(--shadow-lg); }

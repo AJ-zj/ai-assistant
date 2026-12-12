@@ -1,5 +1,6 @@
 import {renderMarkdown, safeLink} from './markdown.js';
 import {memoryCategoryLabel, retentionLabel} from './memory.js';
+import {pageLabel} from './knowledge.js';
 
 const ALL_SCOPE = ['all'];
 const GENERAL_SCOPE = '__none__';
@@ -79,7 +80,7 @@ export async function readEvents(response, onEvent) {
   }
 }
 
-export function initChat({api, accountFetch, el, icon, openDialog, notify, formatTokenUsage, onSessionOpen, onDataChanged}) {
+export function initChat({api, accountFetch, el, icon, openDialog, notify, formatTokenUsage, onSessionOpen, onDataChanged, previewCitation}) {
   const byId = id => document.getElementById(id);
   const history = byId('session-list');
   const filter = byId('session-filter');
@@ -106,6 +107,7 @@ export function initChat({api, accountFetch, el, icon, openDialog, notify, forma
   let selected = null;
   let scope = ALL_SCOPE;
   let knowledgeBases = [];
+  let examples = [];
   let files = [];
   let activeTurn = null;
   let loadingSession = false;
@@ -165,6 +167,53 @@ export function initChat({api, accountFetch, el, icon, openDialog, notify, forma
     feed.scrollTop = feed.scrollHeight;
   }
 
+  function showExamples(items) {
+    const content = el('div', 'demo-questions');
+    const {close} = openDialog({title: '示例提问', content});
+    for (const item of items) {
+      const pick = controlButton('', 'prompt-card');
+      pick.append(el('strong', '', item.title), el('span', '', item.prompt));
+      pick.addEventListener('click', () => {
+        close();
+        fillPrompt(item.prompt);
+      });
+      content.append(pick);
+    }
+  }
+
+  function renderWelcome() {
+    const available = knowledgeBases.filter(kb => kb.doc_count && (scope.includes('all') || scope.includes(kb.kb_name)));
+    const summary = available.slice(0, 2).map(kb => `${kb.kb_name}（${kb.doc_count} 个文档）`).join('、');
+    byId('welcome-scope').textContent = summary
+      ? `可检索 ${summary}${available.length > 2 ? `等 ${available.length} 个知识库` : ''}`
+      : scope.includes(GENERAL_SCOPE) ? '本次对话不检索私有知识库。' : '连接私有知识与实时工具，从一个问题开始。';
+    byId('welcome-count').textContent = knowledgeBases.length
+      ? `${knowledgeBases.length} 个知识库 · ${knowledgeBases.reduce((sum, kb) => sum + kb.doc_count, 0)} 个文档`
+      : '上传文档，调试召回效果';
+
+    const group = byId('demo-prompts');
+    const names = new Set(available.map(kb => kb.kb_name));
+    const demoNames = [...new Set(examples.flatMap(item => item.kb_scope))].filter(name => name !== 'all');
+    const items = examples.filter(item => (item.kb_scope.includes('all') ? demoNames : item.kb_scope)
+      .every(name => names.has(name)));
+    group.hidden = !items.length;
+    group.replaceChildren();
+    if (!items.length) return;
+    group.append(el('span', '', '示例提问'));
+    // Show one question per scope before filling the remaining slots.
+    const first = items.filter((item, i) => items.findIndex(other => other.kb_scope[0] === item.kb_scope[0]) === i);
+    for (const item of [...new Set([...first, ...items])].slice(0, 3)) {
+      const chip = controlButton(item.title, 'demo-chip');
+      chip.dataset.prompt = chip.title = item.prompt;
+      group.append(chip);
+    }
+    if (items.length > 3) {
+      const more = controlButton(`全部 ${items.length} 题`, 'demo-more');
+      more.addEventListener('click', () => showExamples(items));
+      group.append(more);
+    }
+  }
+
   function renderScope() {
     const choices = [new Option('全部知识库', 'all')];
     for (const kb of knowledgeBases) {
@@ -178,6 +227,7 @@ export function initChat({api, accountFetch, el, icon, openDialog, notify, forma
     scopeSelect.replaceChildren(...choices);
     scopeSelect.value = listed ? scope[0] : ':saved';
     scopeSelect.title = scopeLabel(scope);
+    renderWelcome();
   }
 
   function renderHeader() {
@@ -750,7 +800,8 @@ export function initChat({api, accountFetch, el, icon, openDialog, notify, forma
         top.append(el('span', 'citation-index', `[${index}]`));
         const url = !cite.kb_name ? safeLink(cite.source) : null;
         top.append(el('span', 'citation-origin', cite.kb_name || url?.hostname || '联网搜索'));
-        if (Number.isFinite(cite.score)) top.append(el('span', 'citation-score', `相关度 ${cite.score.toFixed(2)}`));
+        const relevance = cite.relevance_score ?? cite.score;
+        if (Number.isFinite(relevance)) top.append(el('span', 'citation-score', `相关度 ${relevance.toFixed(2)}`));
         const title = el(url ? 'a' : 'p', 'citation-name', cite.source || '来源');
         if (url) {
           title.href = url.href;
@@ -758,8 +809,16 @@ export function initChat({api, accountFetch, el, icon, openDialog, notify, forma
           title.rel = 'noopener noreferrer';
         }
         card.append(top, title);
-        if (cite.sheet) card.append(el('p', 'citation-page', `工作表 ${cite.sheet}`));
-        else if (cite.page != null) card.append(el('p', 'citation-page', `第 ${cite.page} 页`));
+        const location = pageLabel(cite);
+        if (location) card.append(el('p', 'citation-page', location));
+        if (cite.kb_name && cite.source) {
+          const locate = controlButton(Number.isSafeInteger(cite.chunk_index)
+            ? `定位切片 ${cite.chunk_index + 1}` : '查看文件切片', 'citation-locate');
+          locate.setAttribute('aria-haspopup', 'dialog');
+          locate.append(icon('arrow-right'));
+          locate.addEventListener('click', () => previewCitation(cite));
+          card.append(locate);
+        }
         if (cite.snippet) {
           const details = el('details', 'citation-detail');
           details.append(el('summary', '', '展开摘要'), el('p', '', cite.snippet));
@@ -1127,16 +1186,19 @@ export function initChat({api, accountFetch, el, icon, openDialog, notify, forma
   });
   fileInput.addEventListener('change', collectFiles);
   composer.addEventListener('submit', sendMessage);
+  function fillPrompt(prompt) {
+    input.value = prompt;
+    drawComposer();
+    input.focus();
+  }
   welcome.addEventListener('click', event => {
     const card = event.target.closest('button[data-prompt]');
     if (!card) return;
-    input.value = card.dataset.prompt;
     if (card.dataset.scope) {
       scope = [card.dataset.scope === 'none' ? GENERAL_SCOPE : 'all'];
       renderScope();
     }
-    drawComposer();
-    input.focus();
+    fillPrompt(card.dataset.prompt);
   });
   renderHeader();
   renderSessions();
@@ -1144,6 +1206,14 @@ export function initChat({api, accountFetch, el, icon, openDialog, notify, forma
 
   return {
     loadSessions, newChat,
+    async loadExamples() {
+      try {
+        examples = await api('/api/demo-prompts');
+        renderWelcome();
+      } catch {
+        examples = [];
+      }
+    },
     setKnowledgeBases(items) {
       knowledgeBases = items;
       renderScope();

@@ -145,7 +145,7 @@
           <div id="chat-welcome" class="chat-welcome">
             <div class="welcome-visual" aria-hidden="true"><div class="welcome-orbit"></div><div class="welcome-mark"><svg><use href="#i-logo"/></svg></div></div>
             <h1>今天想探索什么？</h1>
-            <p>连接私有知识与实时工具，从一个问题开始。</p>
+            <p id="welcome-scope">连接私有知识与实时工具，从一个问题开始。</p>
             <ul class="capability-list" aria-label="工作台能力">
               <li><svg aria-hidden="true"><use href="#i-layers"/></svg>Hybrid RAG</li>
               <li><svg aria-hidden="true"><use href="#i-globe"/></svg>联网搜索</li>
@@ -168,7 +168,13 @@
                 <span class="prompt-copy"><strong>Python 数据分析</strong><span>运行代码，输出可视化对比图</span></span>
                 <svg class="prompt-arrow" aria-hidden="true"><use href="#i-arrow-up-right"/></svg>
               </button>
+              <button class="prompt-card" id="welcome-knowledge" type="button">
+                <span class="prompt-icon"><svg aria-hidden="true"><use href="#i-books"/></svg></span>
+                <span class="prompt-copy"><strong>知识库中心</strong><span id="welcome-count">上传文档，调试召回效果</span></span>
+                <svg class="prompt-arrow" aria-hidden="true"><use href="#i-arrow-right"/></svg>
+              </button>
             </div>
+            <div class="demo-prompts" id="demo-prompts" role="group" aria-label="示例提问" hidden></div>
           </div>
           <div id="chat-messages" class="chat-messages" hidden></div>
         </div>

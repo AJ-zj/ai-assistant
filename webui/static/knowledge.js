@@ -35,6 +35,11 @@ function knowledgePath(name) {
   return `/knowledgebase/${encodeURIComponent(name)}`;
 }
 
+export function pageLabel({ page, sheet }) {
+  if (sheet) return page == null ? `工作表 ${sheet}` : `工作表 ${page} · ${sheet}`;
+  return page == null ? "" : `第 ${page} 页`;
+}
+
 export function initKnowledge({ api, el, icon, openDialog, notify, onChanged }) {
   const view = document.querySelector("#knowledge-view");
   const collection = el("div", "kb-page");
@@ -299,7 +304,7 @@ export function initKnowledge({ api, el, icon, openDialog, notify, onChanged }) 
       actions.className = "kb-row-actions";
       actions.dataset.label = headings[5];
       const preview = button("查看切片", null, "btn kb-small");
-      preview.addEventListener("click", () => previewChunks(context, document));
+      preview.addEventListener("click", () => previewChunks(context.name, document.filename, document.chunk_count));
       const remove = button("删除", null, "btn kb-small kb-remove");
       remove.addEventListener("click", () => deleteDocument(context, document.filename));
       actions.append(preview, remove);
@@ -475,12 +480,7 @@ export function initKnowledge({ api, el, icon, openDialog, notify, onChanged }) 
     });
   }
 
-  function pageLabel({ page, sheet }) {
-    if (sheet) return `工作表 ${sheet}`;
-    return page == null ? "" : `第 ${page} 页`;
-  }
-
-  function previewChunks(context, document) {
+  function previewChunks(name, filename, chunkCount, citation = null) {
     const content = el("div", "kb-preview");
     const chunks = el("div", "kb-result-list");
     const pager = el("div", "kb-pager");
@@ -488,24 +488,38 @@ export function initKnowledge({ api, el, icon, openDialog, notify, onChanged }) 
     const next = button("下一页", "chevron-right");
     const page = status();
     pager.append(previous, page, next);
-    content.append(el("p", "kb-muted", document.filename), chunks, pager);
+    const notice = status();
+    content.append(el("p", "kb-muted", filename), notice, chunks, pager);
     const modal = openDialog({ title: "查看切片", content, className: "kb-chunk-dialog" });
-    const pageCount = Math.max(1, Math.ceil(document.chunk_count / PAGE_SIZE));
-    let current = 0;
+    const path = `${knowledgePath(name)}/docs`;
+    const target = Number.isSafeInteger(citation?.chunk_index) ? citation.chunk_index : null;
+    let current = Math.floor((target ?? 0) / PAGE_SIZE);
+    let pageCount = 1;
     let loading = false;
 
     async function loadPage(index) {
       if (loading) return;
       loading = true;
-      current = index;
       previous.disabled = true;
       next.disabled = true;
-      page.textContent = `${index + 1} / ${pageCount}`;
       chunks.replaceChildren(status("正在读取切片…"));
-      const offset = index * PAGE_SIZE;
       try {
+        if (chunkCount == null) {
+          const { documents } = await api(path);
+          if (!modal.dialog.open) return;
+          const source = documents.find(item => item.filename === filename);
+          if (!source) {
+            chunks.replaceChildren(status("文件已移除或无权读取，请以原回答的摘要为准。"));
+            return;
+          }
+          chunkCount = source.chunk_count;
+        }
+        pageCount = Math.max(1, Math.ceil(chunkCount / PAGE_SIZE));
+        current = Math.min(index, pageCount - 1);
+        page.textContent = `${current + 1} / ${pageCount}`;
+        const offset = current * PAGE_SIZE;
         const result = await api(
-          `${knowledgePath(context.name)}/docs/${encodeURIComponent(document.filename)}/chunks?limit=${PAGE_SIZE}&offset=${offset}`,
+          `${path}/${encodeURIComponent(filename)}/chunks?limit=${PAGE_SIZE}&offset=${offset}`,
         );
         if (!modal.dialog.open) return;
         if (!result.chunks.length) {
@@ -515,13 +529,21 @@ export function initKnowledge({ api, el, icon, openDialog, notify, onChanged }) 
         chunks.replaceChildren(...result.chunks.map((item, position) => {
           const card = el("article", "kb-result");
           const title = el("div", "kb-result-heading");
+          const matched = target != null && item.chunk_index === target && pageLabel(item) === pageLabel(citation)
+            && item.page_contents.startsWith(citation.snippet ?? "");
+          if (matched) card.classList.add("kb-cited-chunk");
           title.append(
-            el("h3", "", `切片 ${(item.chunk_index ?? offset + position) + 1}`),
+            el("h3", "", `切片 ${(item.chunk_index ?? offset + position) + 1}${matched ? " · 引用原文" : ""}`),
             el("span", "kb-muted", pageLabel(item)),
           );
           card.append(title, el("p", "kb-content", item.page_contents));
           return card;
         }));
+        const cited = chunks.querySelector(".kb-cited-chunk");
+        if (cited) cited.scrollIntoView({ block: "start" });
+        else if (target != null && index === Math.floor(target / PAGE_SIZE)) {
+          notice.textContent = "文档可能已更新，未匹配到原引用。下方显示当前切片。";
+        }
       } catch (error) {
         const retry = button("重试");
         retry.addEventListener("click", () => loadPage(index));
@@ -622,5 +644,8 @@ export function initKnowledge({ api, el, icon, openDialog, notify, onChanged }) 
     })];
   }
 
-  return { activate: refreshBooks };
+  return {
+    activate: refreshBooks,
+    previewCitation: cite => previewChunks(cite.kb_name, cite.source, null, cite),
+  };
 }

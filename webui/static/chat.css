@@ -233,6 +233,10 @@
 .citation-name { display: block; margin: 0; color: var(--ink); font-weight: 650; overflow-wrap: anywhere; }
 a.citation-name { color: var(--accent-ink); }
 .citation-page, .citation-detail p { margin: 4px 0 0; overflow-wrap: anywhere; }
+.citation-page { color: var(--accent-ink); font-weight: 650; }
+.citation-locate { display: inline-flex; align-items: center; gap: 4px; min-block-size: 30px; border: 0; padding: 0; color: var(--accent-ink); background: transparent; }
+.citation-locate svg { inline-size: 13px; block-size: 13px; }
+.citation-locate:hover { text-decoration: underline; }
 .assistant-footer { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; color: var(--muted); font-size: 11px; }
 .reply-tool { display: inline-flex; align-items: center; gap: 4px; padding: 2px 5px; border: 1px solid var(--line); border-radius: 5px; background: var(--surface); }
 .reply-tool span { min-inline-size: 0; overflow-wrap: anywhere; }
