@@ -536,6 +536,30 @@ class AgentLoopTest(unittest.TestCase):
         self.assertEqual(len(model.seen_messages), 1)
         self.assertEqual(model.seen_messages[0][-1].content, "你好")
 
+    def test_entity_substitution_guard_rejects_equating_missing_entity_with_ours(self):
+        def search(query: str):
+            text = "[1] 知识库：论文｜来源：paper.pdf｜第7页\n内容：Table 3 compares the proposed PINN (Ours), MLP, and CNN."
+            return text, {"citations": [{"index": 1, "kb_name": "论文", "source": "paper.pdf", "page": 7, "snippet": "Table 3 PINN"}]}
+
+        knowledge_tool = StructuredTool.from_function(
+            search, name="knowledge_search", description="检索私有知识库",
+            response_format="content_and_artifact",
+        )
+        tool_call = {"name": "knowledge_search", "args": {"query": "第7页对比 Transformer 与 MLP CNN"}, "id": "s-1", "type": "tool_call"}
+        model = ScriptedModel([
+            AIMessage(content="", tool_calls=[tool_call]),
+            AIMessage(content="根据第7页，Transformer（文中称为“Ours”）优于 MLP [1]。"),
+            AIMessage(content="原文第7页并未提及 Transformer，实际对比的是 PINN（Ours）、MLP 与 CNN [1]。"),
+        ])
+        graph = build_agent_graph(model, [knowledge_tool])
+        final = asyncio.run(graph.ainvoke({
+            "messages": [HumanMessage(content="请总结第7页 Transformer 相比 MLP 的效果")],
+            "kb_catalog": [{"kb_name": "论文", "kb_info": "锂电池论文", "doc_count": 1}],
+        }))
+        self.assertIn("并未提及 Transformer", final["messages"][-1].content)
+        self.assertTrue(final["telemetry"]["entity_guard"])
+        self.assertEqual(final["telemetry"]["llm_calls"], 3)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

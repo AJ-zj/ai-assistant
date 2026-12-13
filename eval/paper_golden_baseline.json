@@ -1,0 +1,350 @@
+{
+  "stage": "before",
+  "measured_at": "2026-12-13T07:24:48+00:00",
+  "kb": "论文",
+  "embedding_model": "BAAI/bge-large-zh-v1.5",
+  "rerank_model": "BAAI/bge-reranker-v2-m3",
+  "index": {
+    "chunks": 285,
+    "embedded": 285,
+    "dimension": 1024
+  },
+  "query_count": 13,
+  "abstract_query_count": 2,
+  "metrics": {
+    "recall_at_5": 0.5384615384615384,
+    "mrr_at_5": 0.37179487179487175,
+    "rerank_hit_at_4": 0.5384615384615384,
+    "rerank_mrr_at_4": 0.46153846153846156,
+    "abstract_top1": 0.0
+  },
+  "cases": [
+    {
+      "id": "abstract-core",
+      "query": "论文摘要的核心内容是什么？",
+      "abstract_query": true,
+      "recall_rank": null,
+      "rerank_rank": null,
+      "top1_abstract": false,
+      "top": []
+    },
+    {
+      "id": "abstract-method",
+      "query": "这篇论文提出了什么方法？主要创新点和实验结果是什么？",
+      "abstract_query": true,
+      "recall_rank": null,
+      "rerank_rank": null,
+      "top1_abstract": false,
+      "top": [
+        {
+          "page": 9,
+          "section": null,
+          "abstract": false,
+          "snippet": "there is currently no satisfactory method to seamlessly integrate physical models and neur"
+        },
+        {
+          "page": 4,
+          "section": null,
+          "abstract": false,
+          "snippet": "during the transfer experiments, we froze gð\u0002þ and fine-tuned fð\u0002þ on datasets with differ"
+        },
+        {
+          "page": 9,
+          "section": null,
+          "abstract": false,
+          "snippet": "the results demonstrated the effectiveness and feasibility of our proposed method. further"
+        }
+      ]
+    },
+    {
+      "id": "dataset-scale",
+      "query": "论文使用了哪些电池数据集，一共多少块电池和样本？",
+      "abstract_query": false,
+      "recall_rank": 2,
+      "rerank_rank": 1,
+      "top1_abstract": false,
+      "top": [
+        {
+          "page": 4,
+          "section": null,
+          "abstract": false,
+          "snippet": "data generation to cover different battery types and chemistries, we employ 310,705 sample"
+        },
+        {
+          "page": 1,
+          "section": null,
+          "abstract": false,
+          "snippet": "applicable to different battery types and charge/discharge protocols. additionally, we gen"
+        },
+        {
+          "page": 4,
+          "section": null,
+          "abstract": false,
+          "snippet": "methodological details can be found in the “methods” section). data generation to cover di"
+        }
+      ]
+    },
+    {
+      "id": "pinn-loss",
+      "query": "PINN 是如何把物理方程和神经网络结合起来的？损失函数怎么构造？",
+      "abstract_query": false,
+      "recall_rank": null,
+      "rerank_rank": null,
+      "top1_abstract": false,
+      "top": [
+        {
+          "page": 9,
+          "section": null,
+          "abstract": false,
+          "snippet": "there is currently no satisfactory method to seamlessly integrate physical models and neur"
+        },
+        {
+          "page": 2,
+          "section": null,
+          "abstract": false,
+          "snippet": "this approach achieves true integration of governing equations and neural networks, result"
+        },
+        {
+          "page": 3,
+          "section": null,
+          "abstract": false,
+          "snippet": "achieving the integration of governing equations and neural networks. the proposed pinn co"
+        }
+      ]
+    },
+    {
+      "id": "mape-rmse",
+      "query": "所提方法在常规实验中的 MAPE 和 RMSE 是多少？",
+      "abstract_query": false,
+      "recall_rank": 1,
+      "rerank_rank": 1,
+      "top1_abstract": false,
+      "top": [
+        {
+          "page": 7,
+          "section": null,
+          "abstract": false,
+          "snippet": "0.0287 0.0514 0.0618 4 0.0144 0.0173 0.0253 0.0288 0.0429 0.0521 mape is the mean absolute"
+        },
+        {
+          "page": 7,
+          "section": null,
+          "abstract": false,
+          "snippet": "mit 0.0065 0.0074 0.0079 0.0087 0.0065 0.0075 hust 0.0078 0.0087 0.0080 0.0090 0.0074 0.00"
+        },
+        {
+          "page": 1,
+          "section": null,
+          "abstract": true,
+          "snippet": "our method. the mean absolute percentage error (mape) is 0.87%. our proposed pinn has demo"
+        }
+      ]
+    },
+    {
+      "id": "small-sample",
+      "query": "小样本实验中模型表现如何？",
+      "abstract_query": false,
+      "recall_rank": 2,
+      "rerank_rank": 2,
+      "top1_abstract": false,
+      "top": [
+        {
+          "page": 8,
+          "section": null,
+          "abstract": false,
+          "snippet": "training samples, the model performance does not differ much. however, it is evident from "
+        },
+        {
+          "page": 7,
+          "section": null,
+          "abstract": false,
+          "snippet": "however, our proposed pinn is still the bestperforming model. experiments with small sampl"
+        },
+        {
+          "page": 8,
+          "section": null,
+          "abstract": false,
+          "snippet": "the test errors decrease for all 3 models. this is a generally accepted fact: increasing t"
+        }
+      ]
+    },
+    {
+      "id": "transfer-learning",
+      "query": "跨数据集迁移学习（fine-tuning）的实验结果如何？",
+      "abstract_query": false,
+      "recall_rank": 1,
+      "rerank_rank": 1,
+      "top1_abstract": false,
+      "top": [
+        {
+          "page": 8,
+          "section": null,
+          "abstract": false,
+          "snippet": "demonstrates the superiority of our pinn in the small sample scenario. fine-tuning between"
+        },
+        {
+          "page": 8,
+          "section": null,
+          "abstract": false,
+          "snippet": "b when the proposed pinn is applied to transfer learning scenarios, the dynamics gð\u0002þ is f"
+        },
+        {
+          "page": 4,
+          "section": null,
+          "abstract": false,
+          "snippet": "during the transfer experiments, we froze gð\u0002þ and fine-tuned fð\u0002þ on datasets with differ"
+        }
+      ]
+    },
+    {
+      "id": "feature-extraction",
+      "query": "特征提取方法是什么？为什么只用电池充满前的一小段数据？",
+      "abstract_query": false,
+      "recall_rank": 3,
+      "rerank_rank": null,
+      "top1_abstract": false,
+      "top": [
+        {
+          "page": 2,
+          "section": null,
+          "abstract": false,
+          "snippet": "in contrast, once charging starts, the probability of full charge is high, and it is more "
+        },
+        {
+          "page": 1,
+          "section": null,
+          "abstract": false,
+          "snippet": "utilize neural networks to capture battery degradation dynamics. a general feature extract"
+        },
+        {
+          "page": 9,
+          "section": null,
+          "abstract": false,
+          "snippet": "in this work, we propose a general pinn for battery soh estimation. specifically, we propo"
+        }
+      ]
+    },
+    {
+      "id": "degradation-model",
+      "query": "论文如何建模电池退化动力学？",
+      "abstract_query": false,
+      "recall_rank": null,
+      "rerank_rank": 1,
+      "top1_abstract": false,
+      "top": [
+        {
+          "page": 9,
+          "section": null,
+          "abstract": false,
+          "snippet": "batteries charged with a constant-current and constant-voltage mode. then, we modeled the "
+        },
+        {
+          "page": 9,
+          "section": null,
+          "abstract": false,
+          "snippet": "factors such as state-of-charge (soc), dod, cell temperature, and solid electrolyte interp"
+        },
+        {
+          "page": 7,
+          "section": null,
+          "abstract": false,
+          "snippet": "however, our proposed pinn is still the bestperforming model. experiments with small sampl"
+        }
+      ]
+    },
+    {
+      "id": "data-generation",
+      "query": "论文的电池老化实验和数据集是怎么生成的？",
+      "abstract_query": false,
+      "recall_rank": null,
+      "rerank_rank": null,
+      "top1_abstract": false,
+      "top": [
+        {
+          "page": 4,
+          "section": null,
+          "abstract": false,
+          "snippet": "data generation to cover different battery types and chemistries, we employ 310,705 sample"
+        },
+        {
+          "page": 9,
+          "section": null,
+          "abstract": false,
+          "snippet": "soh was estimated by taking the extracted features as inputs. to validate our approach, we"
+        },
+        {
+          "page": 2,
+          "section": null,
+          "abstract": false,
+          "snippet": "third, to verify our method, we carried out battery degradation experiments and released a"
+        }
+      ]
+    },
+    {
+      "id": "discussion-limits",
+      "query": "论文在讨论部分指出了哪些局限性和未来工作？",
+      "abstract_query": false,
+      "recall_rank": null,
+      "rerank_rank": null,
+      "top1_abstract": false,
+      "top": []
+    },
+    {
+      "id": "generalization",
+      "query": "为什么这个方法能适用于不同电池类型和充放电协议？",
+      "abstract_query": false,
+      "recall_rank": 2,
+      "rerank_rank": 2,
+      "top1_abstract": false,
+      "top": [
+        {
+          "page": 2,
+          "section": null,
+          "abstract": false,
+          "snippet": "solves the problem of non-universal features in existing studies. therefore, our method is"
+        },
+        {
+          "page": 1,
+          "section": null,
+          "abstract": false,
+          "snippet": "utilize neural networks to capture battery degradation dynamics. a general feature extract"
+        },
+        {
+          "page": 5,
+          "section": null,
+          "abstract": false,
+          "snippet": "there are few studies on methods for extracting general features for different battery typ"
+        }
+      ]
+    },
+    {
+      "id": "baseline-comparison",
+      "query": "实验结果与 MLP、CNN 等基线模型相比如何？",
+      "abstract_query": false,
+      "recall_rank": 1,
+      "rerank_rank": 1,
+      "top1_abstract": false,
+      "top": [
+        {
+          "page": 7,
+          "section": null,
+          "abstract": false,
+          "snippet": "in contrast, our method is more stable and yields a smaller test error. for hust dataset a"
+        },
+        {
+          "page": 6,
+          "section": null,
+          "abstract": false,
+          "snippet": "(mlp), and convolutional neural network (cnn)) on four datasets. each error bar contains 1"
+        },
+        {
+          "page": 8,
+          "section": null,
+          "abstract": false,
+          "snippet": "in fig. 4b, due to the large number of samples in the hust dataset, the performance of the"
+        }
+      ]
+    }
+  ],
+  "note": "改造前基线：旧 400/60 字符切片 + bge-large-zh-v1.5 向量，按同一金标集在临时旧索引上测得。"
+}

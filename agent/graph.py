@@ -34,12 +34,74 @@ logger = logging.getLogger(__name__)
 KB_CLAIM_PATTERN = re.compile(
     r"知识库中未检索到|未检索到相关依据|根据知识库|查阅.{0,20}知识库|需要检索相关"
 )
+_ASCII_ENTITY = re.compile(r"\b[A-Za-z][A-Za-z0-9_+-]{1,}\b")
+_STOP_ENTITIES = frozenset({
+    "the", "and", "for", "with", "from", "into", "this", "that", "what", "which",
+    "how", "why", "who", "when", "where", "are", "was", "were", "have", "has", "had",
+    "can", "could", "will", "would", "not", "all", "one", "two", "vs", "pdf", "doc",
+    "txt", "md", "kb", "api", "llm", "rag", "id", "ok", "no", "yes",
+})
+_NEGATION_CUE = re.compile(
+    r"未提及|未涉及|未包含|未出现|未研究|没有提及|没有研究|并未|不包含|并没有|不是|并非|而非|不含|不包括|不涉及"
+)
+
 GROUNDING_CORRECTION = (
     "【系统纠偏】你刚才的草稿在未取得有效检索依据前作出了知识库结论，或使用了不存在的 [n] 引用编号。"
     "当前存在可用私有知识库，请立即调用 knowledge_search 检索真实原文"
     "（必要时用 queries 提供多角度检索，或传 kb_name=null 跨库检索）；"
     "若确认无需检索，回答中严禁出现 [n] 引用标号，也不得声称已检索或未检索到知识库内容。"
 )
+
+
+def _current_turn_kb(messages: list) -> tuple[str, list[ToolMessage]]:
+    last_human = -1
+    for index, message in enumerate(messages):
+        if isinstance(message, HumanMessage):
+            last_human = index
+    if last_human < 0:
+        return "", []
+    user_text = _text(messages[last_human].content)
+    kb_messages = [
+        message for message in messages[last_human + 1:]
+        if isinstance(message, ToolMessage) and message.name == "knowledge_search"
+    ]
+    return user_text, kb_messages
+
+
+def _missing_query_entities(user_text: str, kb_messages: list[ToolMessage]) -> list[str]:
+    candidates = []
+    seen = set()
+    for token in _ASCII_ENTITY.findall(user_text):
+        key = token.casefold()
+        if key in _STOP_ENTITIES or key in seen:
+            continue
+        seen.add(key)
+        candidates.append(token)
+    if not candidates:
+        return []
+    evidence = "\n".join(
+        f"{_text(msg.content)}\n{json.dumps((msg.artifact or {}).get('citations', []), ensure_ascii=False)}"
+        for msg in kb_messages if msg.status != "error"
+    ).casefold()
+    return [token for token in candidates if token.casefold() not in evidence]
+
+
+def _has_entity_substitution(answer: str, missing: list[str]) -> bool:
+    if not answer or not missing:
+        return False
+    lowered = answer.casefold()
+    mentioned = [entity for entity in missing if entity.casefold() in lowered]
+    if not mentioned:
+        return False
+    if any(
+        re.search(
+            rf"(?:^|[^未不非没]{{0,12}}){re.escape(entity)}.{{0,28}}(?:Ours|proposed(?:\s+method)?|本文(?:所?提)?方法)",
+            answer, re.I | re.S,
+        )
+        for entity in mentioned
+    ):
+        return True
+    return not _NEGATION_CUE.search(answer)
 
 
 def _strip_invalid_citation_marks(answer: str, valid_indices: set[str]) -> str:
@@ -198,6 +260,22 @@ def build_agent_graph(
             ]
             instructions += "\n" + KB_SELECTION_PROMPT + "\n[当前可用知识库清单]\n"
             instructions += json.dumps(visible, ensure_ascii=False) if visible else "当前没有可用的私有知识库"
+        turn_user_text, turn_kb_messages = _current_turn_kb(state["messages"])
+        turn_kb_citations = any(
+            (msg.artifact or {}).get("citations")
+            for msg in turn_kb_messages if msg.status != "error"
+        )
+        missing_entities = (
+            _missing_query_entities(turn_user_text, turn_kb_messages)
+            if turn_kb_citations else []
+        )
+        if missing_entities:
+            joined = "、".join(missing_entities)
+            instructions += (
+                f"\n[系统核验提醒] 用户提问中提到的专有名词「{joined}」在本次检索到的知识库原文中并未出现。"
+                f"你必须在回答开头明确说明原文未提及「{joined}」，指出原文实际研究或对比的对象，"
+                f"严禁将原文的 Ours、proposed method 或其他模型数据偷换为「{joined}」。"
+            )
         writer = get_stream_writer()
         memory_path = workspace_memory_path if workspace_memory_path is not None else setting.WORKSPACE_MEMORY_PATH
         memories = state.get("long_term_memories")
@@ -266,6 +344,22 @@ def build_agent_graph(
             for key, value in usage.items():
                 llm_span.set_attribute("usage_source" if key == "source" else key, value)
 
+        async def run_guard_correction(prompt_text: str):
+            nonlocal reply, emitted_any, answer_text, cleaned
+            if emitted_any:
+                writer({"type": "token_reset"})
+            telemetry["llm_calls"] += 1
+            with span("sterlet.llm", model=model_name) as correction_span:
+                reply, emitted_any = await run_model([*messages, HumanMessage(content=prompt_text)])
+                if reply is not None:
+                    correction_usage = add_model_usage(telemetry, reply, compaction["after_tokens"])
+                    for key, value in correction_usage.items():
+                        correction_span.set_attribute("usage_source" if key == "source" else key, value)
+            if reply is None:
+                reply = AIMessage(content="")
+            answer_text = _text(reply.content)
+            cleaned = _strip_invalid_citation_marks(answer_text, valid_indices)
+
         # Guardrail B: correct at most once per turn when the model answers with
         # fabricated citation marks or knowledge-base claims without any retrieval.
         valid_indices = {str(c["index"]) for c in state.get("citations", []) if c.get("index") is not None}
@@ -286,21 +380,24 @@ def build_agent_graph(
         if (fabricated_marks or ungrounded_claim) and not reply.tool_calls and not guarded \
                 and not telemetry.get("grounding_guard"):
             telemetry["grounding_guard"] = True
-            if emitted_any:
-                writer({"type": "token_reset"})
-            telemetry["llm_calls"] += 1
-            with span("sterlet.llm", model=model_name) as llm_span:
-                # The correction message stays local: it must never enter the
-                # persistent history in state["messages"].
-                reply, emitted_any = await run_model([*messages, HumanMessage(content=GROUNDING_CORRECTION)])
-                if reply is not None:
-                    usage = add_model_usage(telemetry, reply, compaction["after_tokens"])
-                    for key, value in usage.items():
-                        llm_span.set_attribute("usage_source" if key == "source" else key, value)
-            if reply is None:
-                reply = AIMessage(content="")
-            answer_text = _text(reply.content)
-            cleaned = _strip_invalid_citation_marks(answer_text, valid_indices)
+            await run_guard_correction(GROUNDING_CORRECTION)
+        # Guardrail C: block silent entity substitution when a user-named technical
+        # entity is absent from retrieved chunks (e.g. equating Transformer = Ours).
+        if (
+            missing_entities
+            and turn_kb_citations
+            and not reply.tool_calls
+            and not guarded
+            and not telemetry.get("entity_guard")
+            and _has_entity_substitution(answer_text, missing_entities)
+        ):
+            telemetry["entity_guard"] = True
+            joined = "、".join(missing_entities)
+            await run_guard_correction(
+                f"【系统实体核对纠偏】你的草稿出现了检索原文中未包含的「{joined}」，或将其与原文的「Ours / proposed method」混为一谈。"
+                f"请立即重写：首句必须明确否定错误前提，指出检索到的原文并未提及「{joined}」并点明原文实际研究或对比的模型/对象名称，"
+                f"严禁把 Ours 的指标写成「{joined}」的结果。"
+            )
         # A correction may call tools. Its eventual answer still needs filtering.
         if not reply.tool_calls and cleaned != answer_text:
             if emitted_any:

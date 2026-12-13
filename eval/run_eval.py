@@ -27,7 +27,7 @@ from tools.knowledge_search import KnowledgeSearch
 from tools.mcp_manager import build_mcp_tools, discover_tools
 
 
-DATASET = Path(__file__).with_name("dataset.json")
+DATASET = Path(os.environ.get("STERLET_EVAL_DATASET") or Path(__file__).with_name("dataset.json"))
 TOP_K = 3
 OFFLINE_NA = "N/A (offline - requires live model)"
 GUARDS = ("compaction_pass", "approval_guard_pass", "loop_guard_pass", "memory_decay_pass")
@@ -444,7 +444,14 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--strict", action="store_true", help="Fail if a required gate misses its threshold")
     parser.add_argument("--live", action="store_true", help="Measure the configured model on labeled questions")
+    parser.add_argument("--dataset", type=Path, default=None, help="Path to an alternative eval dataset JSON")
     args = parser.parse_args(argv)
+    global DATASET
+    if args.dataset is not None:
+        DATASET = args.dataset.expanduser().resolve()
+        if not DATASET.is_file():
+            parser.error(f"dataset not found: {DATASET}")
+        os.environ["STERLET_EVAL_DATASET"] = str(DATASET)
     if args.live:
         from eval.live import require_live_key, run_live_eval
 

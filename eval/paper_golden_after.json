@@ -1,0 +1,363 @@
+{
+  "stage": "current",
+  "measured_at": "2026-12-13T10:56:43+00:00",
+  "kb": "论文",
+  "embedding_model": "BAAI/bge-m3",
+  "rerank_model": "BAAI/bge-reranker-v2-m3",
+  "index": {
+    "chunks": 43,
+    "embedded": 43,
+    "dimension": 1024
+  },
+  "query_count": 13,
+  "abstract_query_count": 2,
+  "metrics": {
+    "recall_at_5": 1.0,
+    "mrr_at_5": 0.7679487179487179,
+    "rerank_hit_at_4": 1.0,
+    "rerank_mrr_at_4": 0.8461538461538461,
+    "abstract_top1": 1.0
+  },
+  "cases": [
+    {
+      "id": "abstract-core",
+      "query": "论文摘要的核心内容是什么？",
+      "abstract_query": true,
+      "recall_rank": 1,
+      "rerank_rank": 1,
+      "top1_abstract": true,
+      "top": [
+        {
+          "page": 1,
+          "section": "Abstract",
+          "abstract": true,
+          "snippet": "abstract accurate state-of-health (soh) estimation is critical for reliable and safe opera"
+        }
+      ]
+    },
+    {
+      "id": "abstract-method",
+      "query": "这篇论文提出了什么方法？主要创新点和实验结果是什么？",
+      "abstract_query": true,
+      "recall_rank": 1,
+      "rerank_rank": 1,
+      "top1_abstract": true,
+      "top": [
+        {
+          "page": 1,
+          "section": "Abstract",
+          "abstract": true,
+          "snippet": "abstract accurate state-of-health (soh) estimation is critical for reliable and safe opera"
+        }
+      ]
+    },
+    {
+      "id": "dataset-scale",
+      "query": "论文使用了哪些电池数据集，一共多少块电池和样本？",
+      "abstract_query": false,
+      "recall_rank": 1,
+      "rerank_rank": 1,
+      "top1_abstract": false,
+      "top": [
+        {
+          "page": 4,
+          "section": "Data generation",
+          "abstract": false,
+          "snippet": "data generation to cover different battery types and chemistries, we employ 310,705 sample"
+        },
+        {
+          "page": 4,
+          "section": "Data generation",
+          "abstract": false,
+          "snippet": "to cover different battery types and chemistries, we employ 310,705 samples of 387 batteri"
+        },
+        {
+          "page": 9,
+          "section": "Discussion",
+          "abstract": false,
+          "snippet": "accurate soh estimation facilitates health management and maintenance decisions of lithium"
+        }
+      ]
+    },
+    {
+      "id": "pinn-loss",
+      "query": "PINN 是如何把物理方程和神经网络结合起来的？损失函数怎么构造？",
+      "abstract_query": false,
+      "recall_rank": 1,
+      "rerank_rank": 2,
+      "top1_abstract": false,
+      "top": [
+        {
+          "page": 2,
+          "section": "Introduction",
+          "abstract": false,
+          "snippet": "the promising prospect of physics-informed neural network (pinn) 36,37 lies in amalgamatin"
+        },
+        {
+          "page": 9,
+          "section": "Discussion",
+          "abstract": false,
+          "snippet": "when building the soh estimation model, we proposed a pinn for battery soh estimation phys"
+        },
+        {
+          "page": 10,
+          "section": "Physics-informed neural network",
+          "abstract": false,
+          "snippet": "for battery soh, the calculation formula is ^{13} where q^{k} represents the capacity of c"
+        }
+      ]
+    },
+    {
+      "id": "mape-rmse",
+      "query": "所提方法在常规实验中的 MAPE 和 RMSE 是多少？",
+      "abstract_query": false,
+      "recall_rank": 1,
+      "rerank_rank": 1,
+      "top1_abstract": false,
+      "top": [
+        {
+          "page": 7,
+          "section": "SOH estimation",
+          "abstract": false,
+          "snippet": "a the soh estimation results of proposed pinn on four datasets the predicted and true soh "
+        },
+        {
+          "page": 7,
+          "section": "SOH estimation",
+          "abstract": false,
+          "snippet": "table 3 | results of small sample experiments on the xjtu dataset batch 1 and hust dataset"
+        },
+        {
+          "page": 1,
+          "section": "Abstract",
+          "abstract": true,
+          "snippet": "abstract accurate state-of-health (soh) estimation is critical for reliable and safe opera"
+        }
+      ]
+    },
+    {
+      "id": "small-sample",
+      "query": "小样本实验中模型表现如何？",
+      "abstract_query": false,
+      "recall_rank": 1,
+      "rerank_rank": 1,
+      "top1_abstract": false,
+      "top": [
+        {
+          "page": 8,
+          "section": "Experiments with small samples",
+          "abstract": false,
+          "snippet": "for convenience, we only select the data in xjtu batch 1 to represent the xjtu dataset sim"
+        },
+        {
+          "page": 8,
+          "section": "Experiments with small samples",
+          "abstract": false,
+          "snippet": "(a) training fig. 6 | an illustration of the proposed physics-informed neural network a th"
+        },
+        {
+          "page": 7,
+          "section": "Experiments with small samples",
+          "abstract": false,
+          "snippet": "our proposed pinn models battery degradation dynamics, taking into account more physical l"
+        }
+      ]
+    },
+    {
+      "id": "transfer-learning",
+      "query": "跨数据集迁移学习（fine-tuning）的实验结果如何？",
+      "abstract_query": false,
+      "recall_rank": 1,
+      "rerank_rank": 1,
+      "top1_abstract": false,
+      "top": [
+        {
+          "page": 8,
+          "section": "Fine-tuning between different datasets",
+          "abstract": false,
+          "snippet": "fine-tuning is one implementation of transfer learning, which improves learning ability by"
+        },
+        {
+          "page": 8,
+          "section": "Fine-tuning between different datasets",
+          "abstract": false,
+          "snippet": "fine-tuning between different datasets fine-tuning is one implementation of transfer learn"
+        },
+        {
+          "page": 9,
+          "section": "Fine-tuning between different datasets",
+          "abstract": false,
+          "snippet": "the last column of the table both the xjtu dataset and the tju dataset are linico-x batter"
+        }
+      ]
+    },
+    {
+      "id": "feature-extraction",
+      "query": "特征提取方法是什么？为什么只用电池充满前的一小段数据？",
+      "abstract_query": false,
+      "recall_rank": 5,
+      "rerank_rank": 2,
+      "top1_abstract": false,
+      "top": [
+        {
+          "page": 2,
+          "section": "Introduction",
+          "abstract": false,
+          "snippet": "therefore, we model battery degradation dynamics from the perspective of empirical degrada"
+        },
+        {
+          "page": 5,
+          "section": "Feature extraction",
+          "abstract": false,
+          "snippet": "robust features can often improve the performance of soh estimation however, how to extrac"
+        },
+        {
+          "page": 1,
+          "section": "Abstract",
+          "abstract": true,
+          "snippet": "abstract accurate state-of-health (soh) estimation is critical for reliable and safe opera"
+        }
+      ]
+    },
+    {
+      "id": "degradation-model",
+      "query": "论文如何建模电池退化动力学？",
+      "abstract_query": false,
+      "recall_rank": 4,
+      "rerank_rank": 2,
+      "top1_abstract": false,
+      "top": [
+        {
+          "page": 2,
+          "section": "Introduction",
+          "abstract": false,
+          "snippet": "therefore, we model battery degradation dynamics from the perspective of empirical degrada"
+        },
+        {
+          "page": 9,
+          "section": "Battery degradation modeling",
+          "abstract": false,
+          "snippet": "battery aging is primarily characterized by a decrease in available capacity and an increa"
+        },
+        {
+          "page": 4,
+          "section": "Framework overview and flowchart",
+          "abstract": false,
+          "snippet": "in the soh estimation stage, due to the complexity of electrochemical equations, there is "
+        }
+      ]
+    },
+    {
+      "id": "data-generation",
+      "query": "论文的电池老化实验和数据集是怎么生成的？",
+      "abstract_query": false,
+      "recall_rank": 3,
+      "rerank_rank": 1,
+      "top1_abstract": false,
+      "top": [
+        {
+          "page": 4,
+          "section": "Data generation",
+          "abstract": false,
+          "snippet": "to cover different battery types and chemistries, we employ 310,705 samples of 387 batteri"
+        },
+        {
+          "page": 4,
+          "section": "Data generation",
+          "abstract": false,
+          "snippet": "data generation to cover different battery types and chemistries, we employ 310,705 sample"
+        },
+        {
+          "page": 5,
+          "section": "Data generation",
+          "abstract": false,
+          "snippet": "fig. 3 | an illustration of extracted features and correlation coefficients a features of "
+        }
+      ]
+    },
+    {
+      "id": "discussion-limits",
+      "query": "论文在讨论部分指出了哪些局限性和未来工作？",
+      "abstract_query": false,
+      "recall_rank": 1,
+      "rerank_rank": 1,
+      "top1_abstract": false,
+      "top": [
+        {
+          "page": 9,
+          "section": "Discussion",
+          "abstract": false,
+          "snippet": "when building the soh estimation model, we proposed a pinn for battery soh estimation phys"
+        },
+        {
+          "page": 9,
+          "section": "Discussion",
+          "abstract": false,
+          "snippet": "accurate soh estimation facilitates health management and maintenance decisions of lithium"
+        },
+        {
+          "page": 9,
+          "section": "Discussion",
+          "abstract": false,
+          "snippet": "discussion accurate soh estimation facilitates health management and maintenance decisions"
+        }
+      ]
+    },
+    {
+      "id": "generalization",
+      "query": "为什么这个方法能适用于不同电池类型和充放电协议？",
+      "abstract_query": false,
+      "recall_rank": 5,
+      "rerank_rank": 2,
+      "top1_abstract": false,
+      "top": [
+        {
+          "page": 2,
+          "section": "Framework overview and flowchart",
+          "abstract": false,
+          "snippet": "we developed a pinn for lithium-ion battery soh estimation, and its flowchart is shown in "
+        },
+        {
+          "page": 1,
+          "section": "Abstract",
+          "abstract": true,
+          "snippet": "abstract accurate state-of-health (soh) estimation is critical for reliable and safe opera"
+        },
+        {
+          "page": 2,
+          "section": "Introduction",
+          "abstract": false,
+          "snippet": "therefore, we model battery degradation dynamics from the perspective of empirical degrada"
+        }
+      ]
+    },
+    {
+      "id": "baseline-comparison",
+      "query": "实验结果与 MLP、CNN 等基线模型相比如何？",
+      "abstract_query": false,
+      "recall_rank": 1,
+      "rerank_rank": 1,
+      "top1_abstract": false,
+      "top": [
+        {
+          "page": 7,
+          "section": "SOH estimation",
+          "abstract": false,
+          "snippet": "table 3 | results of small sample experiments on the xjtu dataset batch 1 and hust dataset"
+        },
+        {
+          "page": 7,
+          "section": "SOH estimation",
+          "abstract": false,
+          "snippet": "parameter amounts are used as comparison methods the details of mlp and cnn can be found i"
+        },
+        {
+          "page": 8,
+          "section": "Experiments with small samples",
+          "abstract": false,
+          "snippet": "for convenience, we only select the data in xjtu batch 1 to represent the xjtu dataset sim"
+        }
+      ]
+    }
+  ]
+}

@@ -183,6 +183,32 @@ python scripts/e2e_playwright.py
 
 `--strict` 是离线 CI 硬门禁：任一离线检查不达标即非零退出，需要真实模型的指标始终诚实标记为 `N/A (offline - requires live model)`。测试和评测使用临时目录、离线模型和固定向量，并启动本地 stdio MCP 测试进程。`scripts/e2e_playwright.py` 在空闲随机端口（从不占用 6605）启动隔离服务，使用真实浏览器覆盖登录 → 建库 → 上传 → 提问 → 点击引用 → 审计日志 → 删库，要求 0 `pageerror`、0 `console.error`。评测报告包含 BM25 与 Hybrid 在精排前后的 Hit@3、MRR@3，以及工具路由、拒答、上下文压缩、审批、循环守卫和记忆衰退结果。也可通过 `POST /api/eval/run` 运行，通过 `GET /api/eval/summary` 读取当前进程最近一次报告。
 
+### 使用公共基准评测
+
+默认评测集 `eval/dataset.json` 是合成的 seed 用例（`business_coverage_rate=0`），只能验证框架，不能证明真实业务准确率。可用 `--dataset` 指向外部评测集，例如 CC BY 4.0 授权的 [Bank RAG Benchmark](https://github.com/sjtu-suzhou-ai-zhiwei-tech/bank-rag-benchmark)（100 份中文 PDF + 450 条带标准答案与应命中文档的测试案例）：
+
+```powershell
+python -m eval.run_eval --strict --dataset D:/bank-rag-benchmark/dataset_bank.json
+python -m eval.run_eval --live --dataset D:/bank-rag-benchmark/dataset_bank.json
+```
+
+`dataset_bank.json` 由同目录的 `convert_to_dataset.py` 生成：按问题类型每层抽样（默认 20 条，共 200 条 business 用例），PDF 全文写入 `documents`，答案与命中文档映射为 `reference`/`expected_files`，并继承原评测集的 compaction/approval/loop 守卫用例。`--dataset` 也支持通过环境变量 `STERLET_EVAL_DATASET` 指定；离线子进程会透传该变量，因此 CI 门禁同样作用于所选数据集。两套评测集互不覆盖。使用公共基准时请按其许可证署名，且不要将测试答案当作真实业务依据。
+
+### PDF 版面解析与论文召回评测
+
+PDF 默认先用 PyMuPDF 快速提取文本；当文件较大（默认 ≥256 KiB 且 ≥4 页）且 MinerU 可用时，会调用 MinerU 生成带页面结构的 Markdown：`MINERU_MODE=local` 使用 `mineru-kit` 本地模型，`MINERU_MODE=remote` 使用 `mineru parse --remote`。任何失败、超时或离线单元测试都会自动回退 PyMuPDF，不会阻塞入库。解析结果按 PDF SHA-256 缓存在 `data/.mineru_cache`，可用 `MINERU_CACHE_DIR` 改写。
+
+入库默认按 Markdown 标题与 500–700 tokens 切片（`overlap=150`），并为 `section`、`page` 和章节首句锚点保留元数据；摘要即使原文没有 “Abstract” 标题也会被识别为完整独立切片，References/Acknowledgements 等噪声章节不进入索引。对长外文文档，入库还会按切片哈希生成中文检索导读写入内部 `search_prefix` 参与向量/BM25/精排（不修改原文引用内容，离线可通过 `BILINGUAL_INDEX_ENABLED=0` 关闭），同时 BM25 过滤双字及以上汉语片段的纯单字偶联噪声。界面的「自动结构切分」预设（切片长度 0）对应这一模式，`POST /knowledgebase/{kb}/rebuild` 会沿用已保存的设置重建。
+
+论文金标评测不绑定 `chunk_index`，而是按页、章节和证据关键词判断命中：
+
+```powershell
+python -m eval.paper_recall_eval --compare eval/paper_golden_baseline.json
+python -m eval.paper_recall_eval --rebuild --compare eval/paper_golden_baseline.json
+```
+
+第一条只测当前索引；`--rebuild` 会先用原件重建 `论文` 索引（需要 SiliconFlow 向量与精排服务）。基线结果保存在 `eval/paper_golden_baseline.json`。
+
 ## 许可证
 
 CC0 1.0 Universal。 [LICENSE](LICENSE)

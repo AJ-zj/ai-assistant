@@ -24,10 +24,14 @@ _CROSS_KB_NAMES = frozenset({"null", "none", "all", "*"})
 
 
 def normalize_search_queries(
-    query: str | None, queries: list[str] | None,
+    query: str | None, queries: list[str] | str | None,
 ) -> tuple[str | None, list[str] | None]:
     primary = (query or "").strip() or None
-    alternatives = [text for part in queries or [] if (text := part.strip())]
+    if isinstance(queries, str):
+        raw_queries = [queries]
+    else:
+        raw_queries = queries or []
+    alternatives = [text for part in raw_queries if (text := part.strip())]
     if primary is None and alternatives:
         primary = alternatives.pop(0)
     return primary, alternatives or None
@@ -122,11 +126,11 @@ class KnowledgeSearch:
                 ]
                 candidates = [hit for task in pending for hit in task.result()]
             results = rerank_hits(
-                query, candidates, k=3, online=self._online_rerank, alternate_queries=search_queries[1:],
+                query, candidates, k=4, online=self._online_rerank, alternate_queries=search_queries[1:],
                 min_relevance=min_relevance,
             )
         else:
-            results = retrieve(query, k=3)
+            results = retrieve(query, k=4)
         if not results:
             return "知识库中未检索到相关依据", []
 
@@ -137,14 +141,16 @@ class KnowledgeSearch:
             source = result.get("sources") or "未知"
             page = result.get("page")
             sheet = result.get("sheet")
+            section = result.get("section")
             score = float(result.get("score") or 0)
             relevance = float(result.get("relevance_score", score))
             rerank_score = result.get("rerank_score")
             content = result.get("page_contents") or ""
             page_label = f"｜工作表：{sheet}" if sheet else (f"｜第{page}页" if page else "")
+            section_label = f"｜章节：{section}" if section else ""
             rerank_label = f"｜精排：{rerank_score:.2f}" if rerank_score is not None else ""
             lines.extend([
-                f"[{index}] 知识库：{name}｜来源：{source}{page_label}｜相关度：{relevance:.2f}{rerank_label}",
+                f"[{index}] 知识库：{name}｜来源：{source}{page_label}{section_label}｜相关度：{relevance:.2f}{rerank_label}",
                 f"内容：{content}",
             ])
             citations.append({
@@ -152,6 +158,7 @@ class KnowledgeSearch:
                 "chunk_index": result.get("chunk_index"),
                 "score": score, "relevance_score": relevance, "rerank_score": rerank_score, "snippet": content[:300],
                 **({"sheet": sheet} if sheet else {}),
+                **({"section": section} if section else {}),
             })
         return "\n".join(lines), citations
 

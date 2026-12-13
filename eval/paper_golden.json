@@ -1,0 +1,114 @@
+{
+  "version": "2026-12-13",
+  "kb": "论文",
+  "source": "锂电池降解稳定建模和预后的物理信息神经网络.pdf",
+  "description": "金标问题独立于切片器：按页、章节和证据关键词判断命中，不绑定任何 chunk_index。",
+  "queries": [
+    {
+      "id": "abstract-core",
+      "query": "论文摘要的核心内容是什么？",
+      "expected_pages": [1],
+      "expected_section": "Abstract",
+      "evidence_keywords": ["state-of-health", "PINN", "0.87%"],
+      "reference_answer": "摘要提出面向锂电池 SOH 估计的物理信息神经网络（PINN），在 387 块电池、310705 个样本上验证，MAPE 为 0.87%。",
+      "abstract_query": true
+    },
+    {
+      "id": "abstract-method",
+      "query": "这篇论文提出了什么方法？主要创新点和实验结果是什么？",
+      "expected_pages": [1],
+      "expected_section": "Abstract",
+      "evidence_keywords": ["physics-informed neural network", "general feature extraction", "0.87%"],
+      "reference_answer": "提出 PINN，将经验退化与状态空间方程同神经网络结合，并设计通用特征提取方法；MAPE 0.87%，在常规、小样本和迁移实验中优于 MLP/CNN。",
+      "abstract_query": true
+    },
+    {
+      "id": "dataset-scale",
+      "query": "论文使用了哪些电池数据集，一共多少块电池和样本？",
+      "expected_pages": [1, 4],
+      "expected_section": null,
+      "evidence_keywords": ["XJTU", "TJU", "MIT", "HUST", "387", "310,705"],
+      "reference_answer": "使用自建 XJTU NCM 数据集以及 TJU、MIT、HUST 数据集，共 387 块电池、310705 个样本。"
+    },
+    {
+      "id": "pinn-loss",
+      "query": "PINN 是如何把物理方程和神经网络结合起来的？损失函数怎么构造？",
+      "expected_pages": [9, 10, 11],
+      "expected_section": "Physics-informed neural network",
+      "evidence_keywords": ["governing equation", "loss", "physics-informed neural network"],
+      "reference_answer": "把退化动力学写成状态空间方程，将物理方程残差作为 PDE 损失与数据损失共同训练网络。"
+    },
+    {
+      "id": "mape-rmse",
+      "query": "所提方法在常规实验中的 MAPE 和 RMSE 是多少？",
+      "expected_pages": [1, 7],
+      "expected_section": null,
+      "evidence_keywords": ["MAPE", "RMSE", "0.87"],
+      "reference_answer": "常规实验中 MAPE 约 0.87%，并在多个数据集上取得较低的 RMSE。"
+    },
+    {
+      "id": "small-sample",
+      "query": "小样本实验中模型表现如何？",
+      "expected_pages": [7, 8],
+      "expected_section": "Experiments with small samples",
+      "evidence_keywords": ["small sample", "MAPE", "RMSE"],
+      "reference_answer": "小样本实验中 PINN 仍保持较高精度和稳定性，优于对比的神经网络。"
+    },
+    {
+      "id": "transfer-learning",
+      "query": "跨数据集迁移学习（fine-tuning）的实验结果如何？",
+      "expected_pages": [8, 9, 10],
+      "expected_section": "Fine-tuning between different datasets",
+      "evidence_keywords": ["fine-tuning", "transfer learning", "XJTU", "HUST"],
+      "reference_answer": "冻结与微调两种迁移设置下，跨 XJTU/TJU/MIT/HUST 的 SOH 估计误差均明显下降。"
+    },
+    {
+      "id": "feature-extraction",
+      "query": "特征提取方法是什么？为什么只用电池充满前的一小段数据？",
+      "expected_pages": [4, 5],
+      "expected_section": "Feature extraction",
+      "evidence_keywords": ["feature extraction", "statistical features", "fully charged", "short period"],
+      "reference_answer": "从电池充满前的一小段充电数据提取统计特征，这段数据在多数数据集中普遍存在，因而适用于不同电池类型和协议。"
+    },
+    {
+      "id": "degradation-model",
+      "query": "论文如何建模电池退化动力学？",
+      "expected_pages": [9, 10],
+      "expected_section": "Battery degradation modeling",
+      "evidence_keywords": ["state space", "degradation", "empirical"],
+      "reference_answer": "从经验退化和状态空间方程角度建模退化属性，并用神经网络学习退化动态。"
+    },
+    {
+      "id": "data-generation",
+      "query": "论文的电池老化实验和数据集是怎么生成的？",
+      "expected_pages": [3, 4],
+      "expected_section": "Data generation",
+      "evidence_keywords": ["55", "NCM", "run-to-failure", "charge/discharge"],
+      "reference_answer": "自建 55 块 NCM 电池的 run-to-failure 老化实验，并汇总三个公开数据集进行验证。"
+    },
+    {
+      "id": "discussion-limits",
+      "query": "论文在讨论部分指出了哪些局限性和未来工作？",
+      "expected_pages": [9],
+      "expected_section": "Discussion",
+      "evidence_keywords": ["Discussion", "future", "limitation"],
+      "reference_answer": "讨论总结了方法优势，并指出物理约束建模与更广泛工况验证仍是后续工作。"
+    },
+    {
+      "id": "generalization",
+      "query": "为什么这个方法能适用于不同电池类型和充放电协议？",
+      "expected_pages": [1, 5],
+      "expected_section": null,
+      "evidence_keywords": ["different battery types", "charge/discharge protocols", "general"],
+      "reference_answer": "通用特征提取只依赖充满前的短时充电数据，避免依赖特定电池或协议的特征。"
+    },
+    {
+      "id": "baseline-comparison",
+      "query": "实验结果与 MLP、CNN 等基线模型相比如何？",
+      "expected_pages": [2, 7, 8],
+      "expected_section": null,
+      "evidence_keywords": ["MLP", "CNN", "MAPE"],
+      "reference_answer": "在多数数据集上 PINN 的 MAPE/RMSE 均低于 MLP 与 CNN，迁移场景优势更明显。"
+    }
+  ]
+}

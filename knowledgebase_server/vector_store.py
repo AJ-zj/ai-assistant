@@ -28,7 +28,7 @@ from db_server import base
 from db_server.knowledge_base_repository import READABLE_DOCUMENT
 from config.setting import DEFAULT_BASE_URL, KB_DIR, TIME_OUT, get_env, relevance_threshold
 from .loader.load import safe_filename, validate_path_component
-from .reranker import chunk_key, rerank_hits, retrieval_text
+from .reranker import cap_per_document, chunk_key, rerank_hits, retrieval_text
 
 SearchMode = Literal["hybrid", "vector", "bm25"]
 _INDEX_NAME = "index.sqlite"
@@ -88,7 +88,7 @@ def get_embedding() -> Embeddings | None:
         return None
 
     base_url = get_env("SILICONFLOW_BASE_URL", DEFAULT_BASE_URL) or DEFAULT_BASE_URL
-    model = get_env("EMBEDDING_MODEL", "BAAI/bge-large-zh-v1.5") or "BAAI/bge-large-zh-v1.5"
+    model = get_env("EMBEDDING_MODEL", "BAAI/bge-m3") or "BAAI/bge-m3"
     settings = (base_url, model, digest(api_key), TIME_OUT, *(os.getenv(name) for name in _EMBEDDING_CLIENT_ENV))
     with _EMBEDDING_CLIENT_LOCK:
         if settings != _embedding_client_settings:
@@ -190,10 +190,9 @@ def _stem(token: str) -> str:
     return token
 
 
-def tokenize(text: str) -> list[str]:
+def _iter_token_groups(text: str):
     normalized = unicodedata.normalize("NFKC", text).casefold()
     # Split CJK runs from surrounding alphabetic or numeric text.
-    tokens = []
     for match in _TOKEN_GROUPS.finditer(normalized):
         word = match.group()
         start = 0
@@ -202,14 +201,44 @@ def tokenize(text: str) -> list[str]:
             end = start + 1
             while end < len(word) and (_CJK_INITIAL.fullmatch(word[end]) is not None) == is_cjk:
                 end += 1
-            group = word[start:end]
-            if is_cjk:
-                tokens.extend(group)
-                tokens.extend(group[i:i + 2] for i in range(len(group) - 1))
-            else:
-                tokens.append(_stem(group) if group.isascii() and group.isalpha() else group)
+            yield is_cjk, word[start:end]
             start = end
+
+
+def tokenize(text: str) -> list[str]:
+    tokens = []
+    for is_cjk, group in _iter_token_groups(text):
+        if is_cjk:
+            tokens.extend(group)
+            tokens.extend(group[i:i + 2] for i in range(len(group) - 1))
+        else:
+            tokens.append(_stem(group) if group.isascii() and group.isalpha() else group)
     return tokens
+
+
+def _query_lexical_terms(query: str) -> tuple[set[str], set[str]]:
+    """Return all lexical query terms and strong (non-fragment) terms.
+
+    Single Han characters sliced out of multi-character words can collide across
+    unrelated terms (e.g. ``主要`` matching ``摘要`` via ``要``), so BM25 requires
+    at least one bigram, word/number, or standalone single Han character match.
+    """
+    terms: set[str] = set()
+    strong: set[str] = set()
+    for is_cjk, group in _iter_token_groups(query):
+        if is_cjk:
+            terms.update(group)
+            if len(group) == 1:
+                strong.add(group)
+            else:
+                bigrams = [group[i:i + 2] for i in range(len(group) - 1)]
+                terms.update(bigrams)
+                strong.update(bigrams)
+        else:
+            stemmed = _stem(group) if group.isascii() and group.isalpha() else group
+            terms.add(stemmed)
+            strong.add(stemmed)
+    return terms, strong
 
 
 def _normalize_vector(values) -> np.ndarray:
@@ -228,7 +257,13 @@ def _embed_documents(docs: list[Document], embeddings: Embeddings | None) -> lis
         if model is not None:
             result = []
             for start in range(0, len(docs), 32):
-                texts = [retrieval_text(doc.page_content, doc.metadata.get("sheet")) for doc in docs[start:start + 32]]
+                texts = [
+                    retrieval_text(
+                        doc.page_content, doc.metadata.get("sheet"), doc.metadata.get("section"),
+                        doc.metadata.get("search_prefix"),
+                    )
+                    for doc in docs[start:start + 32]
+                ]
                 batch = model.embed_documents(texts)
                 if len(batch) != len(texts):
                     raise ValueError("向量数量与文本数量不一致")
@@ -249,7 +284,12 @@ def prepare_documents(
     vectors = [None] * len(docs) if lexical_only else _embed_documents(docs, embeddings)
     for i, (doc, vector) in enumerate(zip(docs, vectors)):
         source = str(doc.metadata.get("source", ""))
-        counts = Counter(tokenize(retrieval_text(doc.page_content, doc.metadata.get("sheet"))))
+        counts = Counter(tokenize(
+            retrieval_text(
+                doc.page_content, doc.metadata.get("sheet"), doc.metadata.get("section"),
+                doc.metadata.get("search_prefix"),
+            )
+        ))
         rows.append((
             safe_filename(source) if source else "",
             source,
@@ -420,7 +460,7 @@ def _read_search_rows(
 
 
 def _bm25_scores(rows: list[tuple[str, sqlite3.Row]], query: str) -> dict[int, float]:
-    terms = set(tokenize(query))
+    terms, strong_terms = _query_lexical_terms(query)
     if not terms:
         return {}
     counts = [json.loads(row["term_frequency"]) for _, row in rows]
@@ -433,10 +473,13 @@ def _bm25_scores(rows: list[tuple[str, sqlite3.Row]], query: str) -> dict[int, f
     k1, b = 1.5, 0.75
     scores = {}
     for i, ((_, row), freq) in enumerate(zip(rows, counts)):
+        matched = terms.intersection(freq)
+        if not matched or not strong_terms.intersection(matched):
+            continue
         normalization = k1 * (1 - b + b * row["token_count"] / average_length)
         score = sum(
             idf[term] * freq[term] * (k1 + 1) / (freq[term] + normalization)
-            for term in sorted(terms.intersection(freq))
+            for term in sorted(matched)
         )
         if score:
             scores[i] = score
@@ -600,7 +643,7 @@ def _rank(scores: dict[int, float]) -> list[int]:
     return sorted(scores, key=lambda i: (-scores[i], i))
 
 
-def _chunk_result(kb_name: str, row: sqlite3.Row) -> dict:
+def _chunk_result(kb_name: str, row: sqlite3.Row, *, include_search_prefix: bool = False) -> dict:
     result = {
         "kb_name": kb_name,
         "sources": row["source"],
@@ -609,8 +652,10 @@ def _chunk_result(kb_name: str, row: sqlite3.Row) -> dict:
         "page_contents": row["content"],
     }
     metadata = json.loads(row["metadata"])
-    if "sheet" in metadata:
-        result["sheet"] = metadata["sheet"]
+    fields = ("sheet", "section", "search_prefix") if include_search_prefix else ("sheet", "section")
+    for field in fields:
+        if field in metadata and metadata[field]:
+            result[field] = metadata[field]
     return result
 
 
@@ -685,7 +730,7 @@ def _search(
         if min_relevance is not None and relevance < min_relevance:
             continue
         hit = {
-            **_chunk_result(name, row),
+            **_chunk_result(name, row, include_search_prefix=True),
             "score": scores[i],
             "vector_score": vectors.get(i),
             "bm25_score": lexical.get(i, 0.0),
@@ -721,12 +766,17 @@ def similarity_search(
 def _search_docs(
     names: list[str], query: str, k: int, mode: SearchMode, rerank: bool,
     *, embeddings: Embeddings | None, kb_dir: str | Path | None, online_rerank: bool,
-    min_relevance: float | None,
+    min_relevance: float | None, rerank_candidates: int | None = None, max_per_doc: int | None = 3,
 ) -> list[dict]:
     threshold = relevance_threshold(min_relevance)
     if k <= 0:
         return []
-    candidate_count = max(20, k * 4) if rerank else k
+    if rerank:
+        # Cross-lingual questions about a long English paper need a wider
+        # candidate pool: the relevant section can sit far below the top-3.
+        candidate_count = rerank_candidates if rerank_candidates is not None else max(20, k * 4)
+    else:
+        candidate_count = k if max_per_doc is None or max_per_doc <= 0 else max(k, k * 3)
     hits = [
         hit for hit, _ in _search(
             names, query, candidate_count, mode, embeddings, kb_dir=kb_dir, unique=True,
@@ -734,18 +784,22 @@ def _search_docs(
         )
     ]
     if rerank:
-        return rerank_hits(query, hits, k=k, online=online_rerank, min_relevance=threshold)
-    return [{**hit, "rerank_score": None} for hit in hits]
+        return rerank_hits(
+            query, hits, k=k, online=online_rerank, min_relevance=min_relevance, max_per_doc=max_per_doc,
+        )
+    return cap_per_document(
+        [{**hit, "rerank_score": None} for hit in hits], limit=k, max_per_doc=max_per_doc,
+    )
 
 
 def search_kb_docs(
-    kb_name: str, query: str, k: int = 3, mode: SearchMode = "hybrid", rerank: bool = True,
+    kb_name: str, query: str, k: int = 4, mode: SearchMode = "hybrid", rerank: bool = True,
     *, embeddings: Embeddings | None = None, kb_dir: str | Path | None = None, online_rerank: bool = True,
-    min_relevance: float | None = None,
+    min_relevance: float | None = None, rerank_candidates: int | None = None, max_per_doc: int | None = 3,
 ) -> list[dict]:
     return _search_docs(
         [kb_name], query, k, mode, rerank, embeddings=embeddings, kb_dir=kb_dir, online_rerank=online_rerank,
-        min_relevance=min_relevance,
+        min_relevance=min_relevance, rerank_candidates=rerank_candidates, max_per_doc=max_per_doc,
     )
 
 
@@ -758,17 +812,17 @@ def list_local_kb_names(*, kb_dir: str | Path | None = None) -> list[str]:
 
 
 def search_all_kbs_docs(
-    query: str, k: int = 2, mode: SearchMode = "hybrid", rerank: bool = True, *,
+    query: str, k: int = 4, mode: SearchMode = "hybrid", rerank: bool = True, *,
     kb_names: list[str] | None = None, embeddings: Embeddings | None = None,
     kb_dir: str | Path | None = None, online_rerank: bool = True,
-    min_relevance: float | None = None,
+    min_relevance: float | None = None, rerank_candidates: int | None = None, max_per_doc: int | None = 3,
 ) -> list[dict]:
     if kb_names is None:
         kb_names = list_local_kb_names(kb_dir=kb_dir)
     return _search_docs(
         list(dict.fromkeys(kb_names)), query, k, mode, rerank,
         embeddings=embeddings, kb_dir=kb_dir, online_rerank=online_rerank,
-        min_relevance=min_relevance,
+        min_relevance=min_relevance, rerank_candidates=rerank_candidates, max_per_doc=max_per_doc,
     )
 
 

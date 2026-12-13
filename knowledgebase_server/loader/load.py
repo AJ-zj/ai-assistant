@@ -5,6 +5,7 @@ import ntpath
 import re
 from bisect import bisect_right
 from collections.abc import Iterable, Iterator, Sequence
+from functools import lru_cache
 from math import ceil
 from pathlib import Path
 
@@ -13,6 +14,7 @@ from fastapi import HTTPException
 from langchain_core.documents import Document
 
 from agent import vision
+from . import mineru
 
 logger = logging.getLogger(__name__)
 
@@ -68,6 +70,64 @@ _PDF_TERMINAL_END = re.compile(r'[。！？.!?：:；;…][”"\u2019\x27）)\]]
 _PDF_NOISE_STAMP = re.compile(r"^[0-9():,;.\-|\s]{6,}$")
 _PDF_LIST_START = re.compile(r"^(?:[•·\-*]\s+|\d+[.)、]\s+|\([a-z0-9]\)\s+|#{1,6}\s)")
 _CJK_BOUNDARY_CHAR = r"[\u3400-\u4dbf\u4e00-\u9fff]"
+
+# Token-balanced structural chunks. Explicit character sizes passed by callers
+# keep the legacy sentence-aligned splitter for backward compatibility.
+CHUNK_MAX_TOKENS = 700
+CHUNK_OVERLAP_TOKENS = 150
+_MARKDOWN_HEADING = re.compile(r"^(#{1,6})\s+(.+?)\s*$")
+_KNOWN_HEADINGS = re.compile(
+    r"(?i)^(?:abstract|summary|introduction|background|related work|results|discussion|"
+    r"conclusions?|methods?|materials and methods|experimental(?: section)?|references|"
+    r"bibliography|acknowledge?ments?|author contributions?|competing interests?|"
+    r"additional information|data availability|code availability|supplementary(?: information| material)?|"
+    r"funding)$"
+)
+_NUMBERED_HEADING = re.compile(r"^\d+(?:\.\d+)*\.?\s+[A-Z][^.\n:]{2,70}$")
+_NOISE_HEADINGS = re.compile(
+    r"(?i)^(?:references|bibliography|acknowledge?ments?|author contributions?|"
+    r"competing interests?|additional information|supplementary(?: information| material)?)$"
+)
+_ABSTRACT_HEADINGS = frozenset({"abstract", "summary"})
+_INTRO_CUE = re.compile(
+    r"(?i)^(?:in recent years|in the past|over the past|recently|introduction\b|"
+    r"lithium[- ]ion batteries|the (?:rapid|growing|increasing)|随着|近年来|如今)"
+)
+_DOI_MARKER = re.compile(r"(?i)https?://(?:dx\.)?doi\.org|^\s*doi\s*:")
+
+
+@lru_cache(maxsize=1)
+def _encoder():
+    """Return a cl100k encoder, or ``None`` when the BPE data is unavailable."""
+    try:
+        import tiktoken
+
+        return tiktoken.get_encoding("cl100k_base")
+    except Exception as exc:  # pragma: no cover - exercised by the fallback path
+        logger.warning("tiktoken 不可用，使用字符估算（%s）", type(exc).__name__)
+        return None
+
+
+def count_tokens(text: str) -> int:
+    encoder = _encoder()
+    return len(encoder.encode(text)) if encoder is not None else max(1, ceil(len(text) / 4))
+
+
+def _sentences(text: str) -> list[str]:
+    parts = [part.strip() for part in _SENTENCE_BREAK.split(text) if part and part.strip()]
+    return parts or [text.strip()]
+
+
+def _hard_split(text: str, limit: int) -> list[str]:
+    """Split a single over-long sentence on a token boundary without dropping text."""
+    if count_tokens(text) <= limit:
+        return [text]
+    encoder = _encoder()
+    if encoder is None:
+        return [text[index:index + limit * 4] for index in range(0, len(text), limit * 4)]
+    tokens = encoder.encode(text)
+    return [encoder.decode(tokens[start:start + limit]) for start in range(0, len(tokens), limit)]
+
 
 
 def validate_path_component(name: str) -> str:
@@ -291,7 +351,8 @@ class DataLoader:
         extension = path.suffix.lower()
         metadata = {"source": source if source is not None else path.name}
         if extension == ".pdf":
-            return _pdf_documents(path, metadata)
+            documents = mineru.parse_pdf(path, metadata)
+            return documents if documents is not None else _pdf_documents(path, metadata)
         if extension in {".txt", ".md", ".csv"}:
             content = path.read_bytes()
             for encoding in ("utf-8", "utf-8-sig", "gb18030"):
@@ -398,9 +459,266 @@ def _next_overlap_start(
     return target
 
 
+def _block(kind: str, text: str, metadata: dict, *, section: str | None = None, level: int = 0) -> dict:
+    return {
+        "kind": kind,
+        "text": text.strip(),
+        "page": metadata.get("page"),
+        "section": section,
+        "level": level,
+        "meta": dict(metadata),
+    }
+
+
+def _blocks(document: Document) -> list[dict]:
+    """Turn one page or paragraph document into ordered heading/text blocks."""
+    metadata = document.metadata
+    content = document.page_content.strip()
+    if not content:
+        return []
+    if metadata.get("heading"):
+        title = re.sub(r"^#{1,6}\s+", "", content).strip()
+        return [_block("heading", title, metadata, section=metadata.get("section") or title,
+                       level=int(metadata.get("level") or 2))]
+    blocks = []
+    for paragraph in (part.strip() for part in re.split(r"\n\s*\n+", content)):
+        if not paragraph:
+            continue
+        heading = _MARKDOWN_HEADING.match(paragraph)
+        if heading:
+            blocks.append(_block("heading", heading.group(2), metadata,
+                                 section=heading.group(2), level=len(heading.group(1))))
+        elif "\n" not in paragraph and (
+            _KNOWN_HEADINGS.fullmatch(paragraph.strip()) or _NUMBERED_HEADING.match(paragraph.strip())
+        ):
+            blocks.append(_block("heading", paragraph.strip(), metadata,
+                                 section=paragraph.strip(), level=2))
+        else:
+            blocks.append(_block("text", paragraph, metadata, section=metadata.get("section")))
+    return blocks
+
+
+def _is_abstract_candidate(text: str) -> bool:
+    stripped = text.strip()
+    return (
+        len(stripped) >= 150
+        and stripped.endswith((".", "。", "！", "?", "？"))
+        and len(_SENTENCE_BREAK.findall(stripped)) >= 2
+    )
+
+
+def _abstract_region(blocks: list[dict]) -> tuple[set[int], int | None, str]:
+    """Locate a complete abstract without relying on a literal heading."""
+    for index, block in enumerate(blocks):
+        if block["kind"] == "heading" and block["text"].strip().casefold() in _ABSTRACT_HEADINGS:
+            region = {index}
+            cursor = index + 1
+            while cursor < len(blocks) and blocks[cursor]["kind"] != "heading":
+                region.add(cursor)
+                cursor += 1
+            return region, index, "Abstract"
+
+    front = -1
+    for index, block in enumerate(blocks):
+        page = block.get("page")
+        if page is not None and page > 2:
+            break
+        if block["kind"] == "text" and _DOI_MARKER.search(block["text"]):
+            front = index
+    if front < 0:
+        return set(), None, "Abstract"
+
+    candidate = None
+    for index in range(front + 1, len(blocks)):
+        block = blocks[index]
+        page = block.get("page")
+        if page is not None and page > 2:
+            break
+        if block["kind"] == "heading":
+            break
+        text = block["text"].strip()
+        if _INTRO_CUE.match(text):
+            break
+        if _is_abstract_candidate(text):
+            candidate = index
+            break
+    if candidate is None:
+        return set(), None, "Abstract"
+
+    # Avoid labelling a first body paragraph that has no abstract transition.
+    follow = [b["text"].strip() for b in blocks[candidate + 1:candidate + 4]]
+    hinted = any(_INTRO_CUE.match(text) for text in follow if text)
+    if not hinted and "abstract" not in blocks[candidate]["text"].casefold():
+        return set(), None, "Abstract"
+    return {candidate}, candidate, "Abstract"
+
+
+class _TokenChunker:
+    """Greedy sentence packing into 500-700 token chunks with sentence overlap."""
+
+    def __init__(self, *, max_tokens: int = CHUNK_MAX_TOKENS, overlap: int = CHUNK_OVERLAP_TOKENS) -> None:
+        self.max_tokens = max_tokens
+        self.overlap = overlap
+        self.parts: list[tuple[str, object]] = []
+        self.tokens = 0
+        self.section: str | None = None
+        self.page = None
+        self.meta: dict = {}
+
+    def add(self, text: str, page, section: str | None, meta: dict) -> list[tuple[str, object, str | None, dict]]:
+        chunks = []
+        if self.parts and section != self.section:
+            chunks.extend(self.flush(keep_overlap=False))
+        elif self.parts and page != self.page:
+            # A dense page's short tail continues on the next page to keep the
+            # 500-700 token target. Sparse pages stay separate so tiny fixtures
+            # retain one chunk per page.
+            if self.tokens >= 350 or count_tokens(text) < 100:
+                chunks.extend(self.flush(keep_overlap=False))
+        if not self.parts:
+            self.section = section
+            self.page = page
+            self.meta = dict(meta)
+        for sentence in _sentences(text):
+            for piece in _hard_split(sentence, self.max_tokens):
+                size = count_tokens(piece)
+                if self.parts and self.tokens + size > self.max_tokens:
+                    chunks.extend(self.flush(keep_overlap=True))
+                    if not self.parts:
+                        self.section = section
+                        self.page = page
+                        self.meta = dict(meta)
+                self.parts.append((piece, page))
+                self.tokens += size
+        return chunks
+
+    def flush(self, *, keep_overlap: bool) -> list[tuple[str, object, str | None, dict]]:
+        if not self.parts:
+            return []
+        text = " ".join(part for part, _ in self.parts).strip()
+        weights: dict[object, int] = {}
+        for part, part_page in self.parts:
+            weights[part_page] = weights.get(part_page, 0) + count_tokens(part)
+        page = max(weights, key=weights.get) if weights else self.page
+        chunks = [(text, page, self.section, dict(self.meta))] if text else []
+        tail: list[tuple[str, object]] = []
+        if keep_overlap and len(self.parts) > 1:
+            carried = 0
+            for part, page in reversed(self.parts):
+                size = count_tokens(part)
+                if tail and carried + size > self.overlap:
+                    break
+                tail.insert(0, (part, page))
+                carried += size
+                if carried >= self.overlap:
+                    break
+            if len(tail) == len(self.parts):
+                tail = []
+        self.parts = tail
+        self.tokens = sum(count_tokens(part) for part, _ in tail)
+        if not tail:
+            self.section = None
+            self.page = None
+            self.meta = {}
+        return chunks
+
+
+def _anchor_text(title: str, text: str) -> str:
+    sentence = _sentences(text)[0] if text.strip() else ""
+    if count_tokens(sentence) > 80:
+        sentence = _hard_split(sentence, 80)[0]
+    return f"{title}\n{sentence}".strip()
+
+
+def _split_structural(docs: list[Document]) -> list[Document]:
+    blocks = [block for doc in docs for block in _blocks(doc)]
+    if not blocks:
+        return []
+    abstract_region, abstract_anchor, abstract_title = _abstract_region(blocks)
+    chunks: list[Document] = []
+    chunker = _TokenChunker()
+    section: str | None = None
+    skip_section = False
+    pending_anchor: tuple[str, int, object, dict] | None = None
+
+    def emit(text: str, page, chunk_section: str | None, meta: dict | None = None, **metadata) -> None:
+        if not text.strip():
+            return
+        base = dict(meta or {})
+        base.pop("heading", None)
+        base.pop("level", None)
+        base.pop("title", None)
+        chunks.append(Document(
+            page_content=text.strip(),
+            metadata={**base, "page": page, "section": chunk_section, **metadata},
+        ))
+
+    def flush(*, keep_overlap: bool) -> None:
+        for text, page, chunk_section, meta in chunker.flush(keep_overlap=keep_overlap):
+            emit(text, page, chunk_section, meta)
+
+    for index, block in enumerate(blocks):
+        if index in abstract_region:
+            if index == abstract_anchor:
+                flush(keep_overlap=False)
+                region = [
+                    block for position, block in enumerate(blocks) if position in abstract_region
+                ]
+                region_text = [block["text"] for block in region if block["kind"] == "text"]
+                text_blocks = [block for block in region if block["kind"] == "text"]
+                page = text_blocks[0]["page"] if text_blocks else block["page"]
+                meta = text_blocks[0]["meta"] if text_blocks else block["meta"]
+                emit(f"{abstract_title}\n{' '.join(region_text)}", page, abstract_title, meta, abstract=True)
+                section = "Introduction"
+                pending_anchor = ("Introduction", 1, page, meta)
+            continue
+
+        if block["kind"] == "heading":
+            flush(keep_overlap=False)
+            section = block["section"] or block["text"]
+            skip_section = bool(_NOISE_HEADINGS.fullmatch(section.strip()))
+            pending_anchor = None if skip_section or section.strip().casefold() in _ABSTRACT_HEADINGS else (
+                section, block["level"], block.get("page"), block["meta"]
+            )
+            continue
+
+        if skip_section:
+            continue
+        if block.get("section") and block["section"] != section:
+            section = block["section"]
+        if pending_anchor:
+            title, level, page, meta = pending_anchor
+            if level <= 3:
+                emit(_anchor_text(title, block["text"]), page, title, meta, anchor=True)
+            pending_anchor = None
+        for text, page, chunk_section, meta in chunker.add(
+            block["text"], block.get("page"), section, block["meta"]
+        ):
+            emit(text, page, chunk_section, meta)
+
+    flush(keep_overlap=False)
+    for position, chunk in enumerate(chunks):
+        chunk.metadata["chunk_index"] = position
+    return chunks
+
+
 def split_documents(
-    docs: list[Document], chunk_size: int = 400, overlap: int = 60
+    docs: list[Document], chunk_size: int | None = None, overlap: int | None = None
 ) -> list[Document]:
+    """Split by Markdown headings and 500-700 token budgets unless char sizes are given."""
+    if chunk_size is None and overlap is None:
+        chunks = _split_structural(docs)
+        if chunks:
+            return chunks
+        chunk_size, overlap = 400, 60
+    elif chunk_size is None:
+        chunk_size = 400
+    elif overlap is None:
+        overlap = max(0, min(60, chunk_size - 1))
+    return _split_legacy(docs, chunk_size, overlap)
+
+
+def _split_legacy(docs: list[Document], chunk_size: int, overlap: int) -> list[Document]:
     """Prefer paragraphs and sentences with word/sentence-aligned overlap."""
     if chunk_size <= 0 or not 0 <= overlap < chunk_size:
         raise ValueError("切片长度必须为正，且重叠长度必须小于切片长度")

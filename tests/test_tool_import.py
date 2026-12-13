@@ -87,11 +87,11 @@ class TestTools(unittest.TestCase):
             self.assertEqual(denied.status, "error")
             search_one.assert_not_called()
             result = knowledge_search_tool.invoke({**call, "args": {"query": "审核,结论"}}, config)
-            search_all.assert_called_once_with("审核,结论", k=3, kb_names=["allowed"])
+            search_all.assert_called_once_with("审核,结论", k=4, kb_names=["allowed"])
             self.assertIn("[1] 知识库：allowed｜来源：report.pdf｜第2页｜相关度：0.80", result.content)
             self.assertEqual(result.artifact["citations"][0]["source"], "report.pdf")
             self.assertIn("已审核结论", KnowledgeSearch().run("allowed,结论"))
-            search_one.assert_called_once_with("allowed", "结论", k=3)
+            search_one.assert_called_once_with("allowed", "结论", k=4)
 
     def test_knowledge_input_promotes_the_first_nonempty_query(self):
         from tools.tools_select import KnowledgeSearchInput
@@ -105,6 +105,12 @@ class TestTools(unittest.TestCase):
         explicit = KnowledgeSearchInput(query=" first  ", queries=["", " second  "])
         self.assertEqual(explicit.query, "first")
         self.assertEqual(explicit.queries, ["second"])
+        str_coerced = KnowledgeSearchInput(query=" first  ", queries="  second ")
+        self.assertEqual(str_coerced.query, "first")
+        self.assertEqual(str_coerced.queries, ["second"])
+        json_coerced = KnowledgeSearchInput(queries='["first", "  second "]')
+        self.assertEqual(json_coerced.query, "first")
+        self.assertEqual(json_coerced.queries, ["second"])
 
     def test_knowledge_tool_rejects_empty_queries_before_retrieval(self):
         from pydantic import ValidationError
@@ -113,7 +119,7 @@ class TestTools(unittest.TestCase):
 
         call = {"type": "tool_call", "name": "knowledge_search", "id": "empty-search"}
         with patch("tools.knowledge_search.search_all_kbs_docs") as retrieve:
-            for args in ({}, {"query": "", "queries": []}, {"query": " \t", "queries": ["", " \n"]}):
+            for args in ({}, {"query": "", "queries": []}, {"query": " \t", "queries": ["", " \n"]}, {"query": " ", "queries": "  "}):
                 with self.subTest(args=args):
                     with self.assertRaisesRegex(ValidationError, "query 和 queries 不能同时为空"):
                         KnowledgeSearchInput.model_validate(args)

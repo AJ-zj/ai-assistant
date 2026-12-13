@@ -23,8 +23,11 @@ def run_isolated_eval(*, work_dir: str | Path | None = None) -> dict:
             HOME=directory, USERPROFILE=directory, TMP=directory, TEMP=directory, TMPDIR=directory,
             MPLCONFIGDIR=directory, AUTH_REQUIRED="true", JWT_SECRET=secrets.token_urlsafe(48),
             ALLOW_REGISTRATION="true", CODE_SANDBOX_MODE="local", MCP_ENABLED="false",
-            LANGSMITH_TRACING="false", STERLET_EVAL_WORKDIR=str(Path(directory).resolve()),
+            LANGSMITH_TRACING="false", BILINGUAL_INDEX_ENABLED="0",
+            STERLET_EVAL_WORKDIR=str(Path(directory).resolve()),
         )
+        if dataset := os.environ.get("STERLET_EVAL_DATASET"):
+            env["STERLET_EVAL_DATASET"] = dataset
         completed = subprocess.run(
             [sys.executable, "-c", "from eval.offline_checks import _worker; _worker()"],
             cwd=directory, env=env, timeout=120, capture_output=True, text=True,

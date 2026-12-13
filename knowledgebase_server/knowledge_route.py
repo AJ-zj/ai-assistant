@@ -36,6 +36,7 @@ from .loader.load import (
     split_documents,
     validate_path_component,
 )
+from .loader.bilingual import enrich_chunks
 from . import vector_store
 from .storage_migration import migrate_storage
 from .vector_store import (
@@ -104,7 +105,7 @@ class KBCreateRequest(BaseModel):
 
 class SearchAllKbsRequest(BaseModel):
     query: str = Field(min_length=1, max_length=500)
-    top_k: int = Field(default=2, ge=1, le=100)
+    top_k: int = Field(default=4, ge=1, le=100)
     mode: SearchMode = "hybrid"
     rerank: bool = True
     min_relevance: float | None = Field(default=None, ge=0.0, le=1.0)
@@ -112,7 +113,7 @@ class SearchAllKbsRequest(BaseModel):
 
 class KBSearchRequest(SearchAllKbsRequest):
     kb_name: str = Field(min_length=1)
-    top_k: int = Field(default=3, ge=1, le=100)
+    top_k: int = Field(default=4, ge=1, le=100)
 
 
 class DeleteDocsRequest(BaseModel):
@@ -295,9 +296,13 @@ def _parse_upload(
     path: Path, filename: str, chunk_size: int, overlap: int, *, lexical_only: bool = False,
 ) -> list[tuple]:
     docs = data_loader.load_file(path, source=filename)
-    chunks = split_documents(docs, chunk_size, overlap)
+    # Zero means "structural token chunking" (500-700 tokens); explicit
+    # character sizes keep the legacy sentence-aligned splitter.
+    chunks = split_documents(docs, chunk_size or None, overlap if chunk_size else None)
     if not chunks:
         raise HTTPException(status_code=400, detail="文件中没有可索引的文本")
+    if not lexical_only:
+        chunks = enrich_chunks(chunks)
     return prepare_documents(chunks, lexical_only=lexical_only)
 
 
@@ -353,7 +358,7 @@ def upload_docs(
     db: Db,
     files: Annotated[list[UploadFile], File()],
     kb_name: Annotated[str, Form(min_length=1)],
-    chunk_size: Annotated[int, Form(ge=64, le=1500)] = 400,
+    chunk_size: Annotated[int, Form(ge=0, le=1500)] = 400,
     overlap: Annotated[int, Form(ge=0, le=400)] = 60,
     allowed_users_json: Annotated[str | None, Form(max_length=160000)] = None,
 ):
@@ -362,7 +367,7 @@ def upload_docs(
         acl = DocumentACL(allowed_users=json.loads(allowed_users_json)) if allowed_users_json is not None else None
     except ValueError as exc:
         raise HTTPException(status_code=422, detail="文档权限必须是用户 ID 数组") from exc
-    if overlap >= chunk_size:
+    if chunk_size and overlap >= chunk_size:
         raise HTTPException(status_code=422, detail="重叠长度必须小于切片长度")
     filenames = [validate_upload(file) for file in files]
 
@@ -427,6 +432,10 @@ def delete_docs(request: DeleteDocsRequest, db: Db):
     return {"success": success_files, "failed_files": failed_files}
 
 
+def _public_hits(hits: list[dict]) -> list[dict]:
+    return [{key: value for key, value in hit.items() if key != "search_prefix"} for hit in hits]
+
+
 @kb_router.post("/search_kb")
 def search_kb(request: KBSearchRequest, db: Db):
     _require_kb(db, request.kb_name)
@@ -435,7 +444,7 @@ def search_kb(request: KBSearchRequest, db: Db):
         min_relevance=request.min_relevance,
     )
     record(db, "search_kb", "knowledge_base", request.kb_name)
-    return {"results": hits}
+    return {"results": _public_hits(hits)}
 
 
 @kb_router.post("/search_all_kbs")
@@ -446,7 +455,7 @@ def search_all_kbs(request: SearchAllKbsRequest, db: Db):
         min_relevance=request.min_relevance,
     )
     record(db, "search_kb", "knowledge_base")
-    return {"results": hits}
+    return {"results": _public_hits(hits)}
 
 
 def migrate_legacy_kbs() -> None:

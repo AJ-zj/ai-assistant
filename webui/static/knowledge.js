@@ -8,6 +8,7 @@ const CHUNK_PRESETS = [
   { label: "标准中文", size: 400, overlap: 60 },
   { label: "论文 / 英文长文档", size: 800, overlap: 120 },
   { label: "精细条款", size: 250, overlap: 40 },
+  { label: "自动结构切分", size: 0, overlap: 0 },
 ];
 const scoreMetrics = [
   ["score", "综合得分"],
@@ -408,7 +409,7 @@ export function initKnowledge({ api, el, icon, openDialog, notify, onChanged }) 
         document.filename,
         formatSize(document.file_size),
         String(document.chunk_count ?? 0),
-        `${document.chunk_size} / ${document.overlap}`,
+        document.chunk_size ? `${document.chunk_size} / ${document.overlap}` : "自动结构（token）",
         formatDate(document.created_at),
         badge,
       ].entries()) {
@@ -489,10 +490,11 @@ export function initKnowledge({ api, el, icon, openDialog, notify, onChanged }) 
   }
 
   function chunkSettings() {
-    const size = input("number", { name: "chunk_size", value: CHUNK_PRESETS[0].size, min: 64, max: 1500, required: true });
+    const size = input("number", { name: "chunk_size", value: CHUNK_PRESETS[0].size, min: 0, max: 1500, required: true });
     const overlap = input("number", { name: "overlap", value: CHUNK_PRESETS[0].overlap, min: 0, max: 400, required: true });
     const fields = [field("切片长度", size), field("重叠长度", overlap)];
     function valid() {
+      if (size.valueAsNumber === 0) return true;
       if (overlap.valueAsNumber < size.valueAsNumber) return true;
       overlap.setCustomValidity("重叠长度必须小于切片长度。");
       overlap.reportValidity();
@@ -513,7 +515,8 @@ export function initKnowledge({ api, el, icon, openDialog, notify, onChanged }) 
     }
     for (const option of CHUNK_PRESETS) {
       const suffix = option === CHUNK_PRESETS[0] ? "，默认" : "";
-      const preset = button(`${option.label}（${option.size} / ${option.overlap}${suffix}）`, null, "btn kb-small");
+      const amount = option.size ? `${option.size} / ${option.overlap}` : "500–700 tokens";
+      const preset = button(`${option.label}（${amount}${suffix}）`, null, "btn kb-small");
       preset.addEventListener("click", () => {
         size.value = option.size;
         overlap.value = option.overlap;
@@ -767,7 +770,7 @@ export function initKnowledge({ api, el, icon, openDialog, notify, onChanged }) 
           if (matched) card.classList.add("kb-cited-chunk");
           title.append(
             el("h3", "", `切片 ${(item.chunk_index ?? offset + position) + 1}${matched ? " · 引用原文" : ""}`),
-            el("span", "kb-muted", pageLabel(item)),
+            el("span", "kb-muted", [item.section, pageLabel(item)].filter(Boolean).join(" · ")),
           );
           card.append(title, el("p", "kb-content", item.page_contents));
           return card;
@@ -802,7 +805,7 @@ export function initKnowledge({ api, el, icon, openDialog, notify, onChanged }) 
     for (const [value, label] of [["hybrid", "Hybrid · 混合"], ["vector", "Vector · 向量"], ["bm25", "BM25 · 词法"]]) {
       mode.add(new Option(label, value));
     }
-    const count = input("number", { value: 3, min: 1, max: 100, step: 1, required: true });
+    const count = input("number", { value: 4, min: 1, max: 100, step: 1, required: true });
     const rerank = input("checkbox", { id: "kb-rerank", defaultChecked: true });
     const rerankField = el("label", "kb-rerank");
     rerankField.append(rerank, document.createTextNode("开启 Rerank 精排"));
@@ -857,7 +860,7 @@ export function initKnowledge({ api, el, icon, openDialog, notify, onChanged }) 
       const heading = el("div", "kb-result-heading");
       heading.append(
         el("h3", "", `${index + 1}. ${hit.sources}`),
-        el("span", "kb-muted", [hit.kb_name, pageLabel(hit)].filter(Boolean).join(" · ")),
+        el("span", "kb-muted", [hit.kb_name, hit.section, pageLabel(hit)].filter(Boolean).join(" · ")),
       );
       const scores = el("div", "kb-scores");
       scoreMetrics.forEach(([key, label], metricIndex) => {
