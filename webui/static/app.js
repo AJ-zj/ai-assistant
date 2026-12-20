@@ -2,6 +2,7 @@ import { initChat } from "./chat.js";
 import { initKnowledge } from "./knowledge.js";
 import { initHarness, sandboxModeLabel } from "./harness.js";
 import { initMemory } from "./memory.js";
+import { initRecorder } from "./recorder.js";
 import { accountFetch, initAccount } from "./auth.js";
 
 const byId = (id) => document.getElementById(id);
@@ -170,6 +171,7 @@ const views = {
   knowledge: "知识库中心",
   harness: "Harness 与 MCP",
   memory: "记忆中心",
+  recorder: "录音室",
 };
 let activeView = "chat";
 
@@ -195,6 +197,7 @@ function showView(view) {
     void refreshStatus();
   }
   if (changed && view === "memory") void memory.activate();
+  if (changed && view === "recorder") void recorder.activate();
 }
 
 function formatTokenUsage(usage) {
@@ -224,6 +227,7 @@ const knowledge = initKnowledge({
 });
 const harness = initHarness({ ...shared, onStatusChange: () => refreshStatus(true) });
 const memory = initMemory({ ...shared, onChanged: () => refreshStatus(true) });
+const recorder = initRecorder();
 for (const name of Object.keys(views)) {
   byId(`nav-${name}`).addEventListener("click", () => showView(name));
 }

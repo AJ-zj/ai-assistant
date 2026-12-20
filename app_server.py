@@ -97,7 +97,7 @@ def _render_webui_html() -> tuple[str, str]:
     csp = (
         f"default-src 'self'; script-src 'self' 'sha256-{script_hash}'; "
         "base-uri 'none'; form-action 'self'; frame-ancestors 'none'; "
-        "object-src 'none'; img-src 'self' data: blob:"
+        "object-src 'none'; img-src 'self' data: blob:; media-src 'self' blob:"
     )
     return html, csp
 

@@ -1,0 +1,71 @@
+.recorder-view { flex: 1; min-block-size: 0; overflow-y: auto; overscroll-behavior-y: contain; }
+.recorder-global-status { display: inline-flex; align-items: center; gap: 7px; padding: 6px 9px; border-radius: 999px; background: var(--danger-soft); color: var(--danger); font-size: 11px; font-weight: 700; white-space: nowrap; }
+.recorder-global-status > span { inline-size: 7px; block-size: 7px; border-radius: 50%; background: currentColor; animation: recorder-pulse 1.5s ease-in-out infinite; }
+.recorder-page { inline-size: min(100%, 1120px); margin-inline: auto; padding: 34px 28px 42px; }
+.recorder-page-header { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; margin-block-end: 25px; }
+.recorder-page-header h1 { margin: 3px 0 7px; font-size: clamp(25px, 3vw, 32px); letter-spacing: -.035em; }
+.recorder-eyebrow { margin: 0; color: var(--accent-ink); font-size: 11px; font-weight: 750; letter-spacing: .08em; text-transform: uppercase; }
+.recorder-description { max-inline-size: 520px; margin: 0; color: var(--muted); line-height: 1.6; }
+.recorder-auto-start { display: flex; align-items: flex-start; gap: 10px; max-inline-size: 310px; padding: 12px 14px; background: var(--surface); border: 1px solid var(--line); border-radius: 11px; cursor: pointer; }
+.recorder-auto-start input { inline-size: 17px; block-size: 17px; margin: 2px 0 0; accent-color: var(--accent); flex: none; }
+.recorder-auto-start span { display: grid; gap: 4px; }
+.recorder-auto-start strong { font-size: 12px; }
+.recorder-auto-start small { color: var(--muted); font-size: 11px; line-height: 1.45; }
+.recorder-layout { display: grid; grid-template-columns: minmax(280px, .82fr) minmax(0, 1.18fr); align-items: start; gap: 18px; }
+.recorder-panel, .recordings-panel { min-inline-size: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow-sm); }
+.recorder-panel { display: flex; flex-direction: column; min-block-size: 275px; padding: 18px; }
+.recorder-status-row { display: flex; align-items: center; gap: 9px; min-block-size: 28px; }
+.recorder-status-row p { flex: 1; margin: 0; color: var(--muted); font-size: 12px; font-weight: 650; }
+.recorder-status-indicator { inline-size: 9px; block-size: 9px; border-radius: 50%; background: var(--subtle); }
+.recorder-panel[data-state="recording"] .recorder-status-indicator { background: var(--danger); box-shadow: 0 0 0 4px var(--danger-soft); animation: recorder-pulse 1.5s ease-in-out infinite; }
+.recorder-panel[data-state="saved"] .recorder-status-indicator { background: var(--success); }
+.recorder-panel[data-state="error"] .recorder-status-indicator { background: var(--danger); }
+.recorder-timer { color: var(--ink); font-size: 13px; font-variant-numeric: tabular-nums; font-weight: 700; }
+.recorder-meter { display: flex; align-items: center; justify-content: center; gap: 4px; min-block-size: 118px; margin-block: 13px 17px; padding: 12px; overflow: hidden; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
+.recorder-meter-bar { inline-size: 5px; block-size: var(--bar-height, 8%); min-block-size: 5px; max-block-size: 84px; border-radius: 999px; background: var(--accent); opacity: .72; transition: block-size .1s linear; }
+.recorder-panel[data-state="recording"] .recorder-meter-bar { opacity: 1; }
+.recorder-controls { display: flex; flex-wrap: wrap; gap: 9px; }
+.recorder-controls .btn { min-block-size: 42px; }
+.recorder-controls svg { inline-size: 16px; block-size: 16px; }
+.recorder-stop-square { inline-size: 11px; block-size: 11px; border-radius: 2px; background: currentColor; }
+.recorder-hint { margin: 14px 0 0; color: var(--muted); font-size: 11px; line-height: 1.55; }
+.recorder-fallback-download { align-self: flex-start; margin-block-start: 10px; color: var(--danger); }
+.recordings-panel { padding: 18px; }
+.recordings-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-block-end: 15px; }
+.recordings-header h2 { margin: 0; font-size: 16px; }
+.recordings-header p { margin: 5px 0 0; color: var(--muted); font-size: 11px; }
+.recordings-empty { padding: 23px 15px; margin: 0; color: var(--muted); background: var(--panel); border: 1px dashed var(--line-strong); border-radius: 10px; font-size: 12px; line-height: 1.6; text-align: center; }
+.recordings-list { display: grid; gap: 10px; }
+.recording-item { min-inline-size: 0; padding: 13px; border: 1px solid var(--line); border-radius: 10px; }
+.recording-item-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; margin-block-end: 10px; }
+.recording-item-header h3 { margin: 0; font-size: 12px; }
+.recording-item-header .badge { vertical-align: 1px; font-size: 10px; font-weight: 600; }
+.recording-item-header p { margin: 5px 0 0; color: var(--muted); font-size: 11px; }
+.recording-item audio { display: block; inline-size: 100%; block-size: 38px; }
+.recording-item-actions { display: flex; justify-content: flex-end; gap: 7px; margin-block-start: 9px; }
+.recording-item-actions .btn { min-block-size: 32px; padding: 5px 10px; font-size: 11px; text-decoration: none; }
+.recordings-error { margin: 12px 0 0; padding: 9px 11px; border-radius: 8px; background: var(--danger-soft); color: var(--danger); font-size: 11px; line-height: 1.5; }
+@keyframes recorder-pulse { 50% { box-shadow: 0 0 0 7px transparent; } }
+
+@media (max-width: 900px) {
+  .recorder-page-header { align-items: flex-start; flex-direction: column; }
+  .recorder-auto-start { max-inline-size: none; }
+}
+
+@media (max-width: 700px) {
+  .recorder-page { padding: 24px 18px 32px; }
+  .recorder-layout { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (max-width: 460px) {
+  .recorder-page { padding-inline: 13px; }
+  .recorder-panel, .recordings-panel { padding: 14px; }
+  .recorder-meter { gap: 3px; }
+  .recorder-meter-bar { inline-size: 4px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .recorder-panel[data-state="recording"] .recorder-status-indicator { animation: none; }
+  .recorder-global-status > span { animation: none; }
+  .recorder-meter-bar { transition: none; }
+}
