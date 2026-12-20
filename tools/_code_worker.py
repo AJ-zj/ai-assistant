@@ -418,10 +418,9 @@ def main():
         _validate(tree)
         tree = ast.fix_missing_locations(_GuardAttributes().visit(tree))
         allowed = {name: getattr(builtins, name) for name in _BUILTINS}
-        sys.addaudithook(_deny_network_and_processes)
         load, get_attribute = _module_loader()
         # Initialize only the libraries named in the validated source. After setup,
-        # keep the I/O guard active for the entire execution, including callbacks.
+        # keep the network/process and I/O guards active for the entire execution, including callbacks.
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
                 for alias in node.names:
@@ -429,6 +428,7 @@ def main():
             elif isinstance(node, ast.ImportFrom):
                 load(node.module)
         allowed.update(__import__=load, _safe_attribute=get_attribute, range=_bounded_range)
+        sys.addaudithook(_deny_network_and_processes)
         sys.addaudithook(_deny_external_io)
         with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
             sys.settrace(_step_limit())

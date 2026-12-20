@@ -87,13 +87,19 @@ class MinerUSupportTest(unittest.TestCase):
             "# Results\n\nOur PINN estimates SOH accurately.\n\n## Methods\n\nWe solve equations.",
             encoding="utf-8",
         )
-        with patch.dict(os.environ, {"MINERU_MODE": "remote"}):
+        with (
+            patch.object(mineru, "_binary", return_value=["mineru"]),
+            patch.dict(os.environ, {"MINERU_MODE": "remote"}),
+        ):
             documents = mineru.parse_pdf(self.pdf, {"source": "paper.pdf"})
         self.assertIsNotNone(documents)
         self.assertEqual([doc.metadata["page"] for doc in documents], [1, 1, 1, 1])
 
     def test_failed_command_returns_none_for_pymupdf_fallback(self):
-        with patch.object(mineru, "_run", return_value=False) as run:
+        with (
+            patch.object(mineru, "_binary", return_value=["mineru-kit"]),
+            patch.object(mineru, "_run", return_value=False) as run,
+        ):
             self.assertIsNone(mineru.parse_pdf(self.pdf, {"source": "paper.pdf"}))
         run.assert_called_once()
 
