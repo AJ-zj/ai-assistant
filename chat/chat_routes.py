@@ -27,12 +27,14 @@ from starlette.requests import ClientDisconnect
 
 from agent import vision
 from agent.context_manager import DEFAULT_CONTEXT_BUDGET
+from agent.contracts import AgentMode
 from agent.graph import build_agent_graph
 from agent.harness import (
     ApprovalMode, checkpoint_path, claim_session, new_telemetry, open_checkpointer,
     pending_approval, release_session,
 )
 from agent.memory_manager import MemoryManager
+from agent.scratchpad import SessionScratchpad
 from agent.telemetry import span, start_turn
 from config import setting
 from config.prompt import AGENT_SYSTEM_PROMPT
@@ -71,6 +73,7 @@ class ChatRequest(BaseModel):
     context_budget_tokens: int = Field(default=DEFAULT_CONTEXT_BUDGET, ge=1000, le=128000)
     enable_mcp: bool = True
     enable_memory: bool = True
+    agent_mode: AgentMode = "fast"
 
     @field_validator("query")
     @classmethod
@@ -274,9 +277,12 @@ async def _build_graph(turn: dict, saver):
 
     enabled = turn["enable_mcp"] and setting.mcp_enabled()
     tool_list = [*tools, *(await load_mcp_tools() if enabled else [])]
+    mode = turn.get("agent_mode", "fast")
+    recursion_limit = max(RECURSION_LIMIT, 24) if mode == "deep" else RECURSION_LIMIT
     return build_agent_graph(
         temperature=turn["temperature"], max_tokens=turn["max_tokens"],
-        recursion_limit=RECURSION_LIMIT, checkpointer=saver, tool_list=tool_list,
+        recursion_limit=recursion_limit, checkpointer=saver, tool_list=tool_list,
+        mode=mode,
     )
 
 
@@ -366,6 +372,26 @@ async def _turn_events(session: dict, turn: dict, graph_input, result: dict):
                                     await run_in_threadpool(_reinforce_recalled_memories, memory, recalled)
                                 except Exception as exc:
                                     logger.warning("长期记忆强化失败 (%s)", type(exc).__name__)
+                        elif kind in {"research_plan", "scratchpad_updated", "verification"}:
+                            latest_t = dict(latest.get("telemetry") or {})
+                            if kind == "research_plan":
+                                latest_t["mode"] = "deep"
+                                latest_t["plan_tasks"] = len(event.get("tasks") or [])
+                                latest_t["research_plan"] = {
+                                    k: event[k] for k in ("needs_research", "summary", "tasks") if k in event
+                                }
+                            elif kind == "scratchpad_updated":
+                                files = event.get("files") or []
+                                latest_t["scratchpad_files"] = len(files)
+                                latest_t["scratchpad_list"] = [
+                                    {k: f[k] for k in ("name", "bytes", "task_id", "title") if k in f}
+                                    for f in files if isinstance(f, dict) and f.get("name")
+                                ]
+                            else:
+                                latest_t["verification"] = {
+                                    k: event[k] for k in ("passed", "issues", "attempt", "action") if k in event
+                                }
+                            latest = {**latest, "telemetry": latest_t}
                         yield event
         finished = True
     except (TimeoutError, APITimeoutError):
@@ -568,6 +594,7 @@ async def agent_chat(req: Request):
             "temperature": request_obj.temperature, "max_tokens": request_obj.max_tokens,
             "enable_mcp": request_obj.enable_mcp and same_origin,
             "enable_memory": request_obj.enable_memory and same_origin,
+            "agent_mode": request_obj.agent_mode,
             "audit_action": "chat_turn",
         }
         graph_input = {
@@ -672,6 +699,27 @@ def update_session(session_id: str, body: SessionInput):
     return session
 
 
+@chat_router.get("/sessions/{session_id}/scratchpad")
+async def list_session_scratchpad(session_id: str):
+    if await run_in_threadpool(sessions.get_session, session_id) is None:
+        raise HTTPException(status_code=404, detail="会话不存在")
+    files = await run_in_threadpool(lambda: SessionScratchpad(session_id=session_id).list_files())
+    return {"session_id": session_id, "files": files}
+
+
+@chat_router.get("/sessions/{session_id}/scratchpad/{filename}")
+async def read_session_scratchpad_file(session_id: str, filename: str):
+    if await run_in_threadpool(sessions.get_session, session_id) is None:
+        raise HTTPException(status_code=404, detail="会话不存在")
+    try:
+        item = await run_in_threadpool(lambda: SessionScratchpad(session_id=session_id).read_with_meta(filename))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from None
+    return {"session_id": session_id, **item}
+
+
 @chat_router.delete("/sessions/{session_id}")
 async def delete_session(session_id: str):
     if await run_in_threadpool(sessions.get_session, session_id) is None:
@@ -684,6 +732,7 @@ async def delete_session(session_id: str):
             async with open_checkpointer() as saver:
                 await saver.adelete_thread(session_id)
         await run_in_threadpool(sessions.delete_session, session_id)
+        await run_in_threadpool(lambda: SessionScratchpad(session_id=session_id).clear())
         return {"session_id": session_id, "deleted": True}
     finally:
         release_session(session_id)
