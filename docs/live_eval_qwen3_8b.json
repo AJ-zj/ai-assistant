@@ -1,0 +1,2370 @@
+{
+  "dataset_version": "p1-v1",
+  "counts_by_source": {
+    "seed": 39,
+    "todo": 12,
+    "business": 0
+  },
+  "business_coverage_rate": 0.0,
+  "synthetic_only": true,
+  "retrieval": {
+    "bm25": {
+      "hit_at_3": 0.75,
+      "mrr_at_3": 0.6875,
+      "cases": [
+        {
+          "id": "leave-cn",
+          "expected_files": [
+            "年假手册.md"
+          ],
+          "retrieved_files": [
+            "年假手册.md"
+          ],
+          "first_hit_rank": 1
+        },
+        {
+          "id": "reimbursement-cn",
+          "expected_files": [
+            "差旅报销.md"
+          ],
+          "retrieved_files": [
+            "差旅报销.md"
+          ],
+          "first_hit_rank": 1
+        },
+        {
+          "id": "onboarding-en",
+          "expected_files": [
+            "onboarding.md"
+          ],
+          "retrieved_files": [
+            "onboarding.md"
+          ],
+          "first_hit_rank": 1
+        },
+        {
+          "id": "recovery-en",
+          "expected_files": [
+            "backup-runbook.md"
+          ],
+          "retrieved_files": [
+            "backup-runbook.md",
+            "onboarding.md",
+            "rollout-policy.md"
+          ],
+          "first_hit_rank": 1
+        },
+        {
+          "id": "hotline-en",
+          "expected_files": [
+            "incident-hotline.md"
+          ],
+          "retrieved_files": [
+            "incident-hotline.md",
+            "on-call-guide.md",
+            "rollout-policy.md"
+          ],
+          "first_hit_rank": 1
+        },
+        {
+          "id": "rollout-en",
+          "expected_files": [
+            "rollout-policy.md"
+          ],
+          "retrieved_files": [
+            "test-cases.md",
+            "rollout-policy.md"
+          ],
+          "first_hit_rank": 2
+        },
+        {
+          "id": "expense-cross-language",
+          "expected_files": [
+            "差旅报销.md"
+          ],
+          "retrieved_files": [],
+          "first_hit_rank": null
+        },
+        {
+          "id": "backup-cross-language",
+          "expected_files": [
+            "backup-runbook.md"
+          ],
+          "retrieved_files": [],
+          "first_hit_rank": null
+        }
+      ]
+    },
+    "bm25_rerank": {
+      "hit_at_3": 0.75,
+      "mrr_at_3": 0.75,
+      "cases": [
+        {
+          "id": "leave-cn",
+          "expected_files": [
+            "年假手册.md"
+          ],
+          "retrieved_files": [
+            "年假手册.md"
+          ],
+          "first_hit_rank": 1
+        },
+        {
+          "id": "reimbursement-cn",
+          "expected_files": [
+            "差旅报销.md"
+          ],
+          "retrieved_files": [
+            "差旅报销.md"
+          ],
+          "first_hit_rank": 1
+        },
+        {
+          "id": "onboarding-en",
+          "expected_files": [
+            "onboarding.md"
+          ],
+          "retrieved_files": [
+            "onboarding.md"
+          ],
+          "first_hit_rank": 1
+        },
+        {
+          "id": "recovery-en",
+          "expected_files": [
+            "backup-runbook.md"
+          ],
+          "retrieved_files": [
+            "backup-runbook.md",
+            "onboarding.md",
+            "rollout-policy.md"
+          ],
+          "first_hit_rank": 1
+        },
+        {
+          "id": "hotline-en",
+          "expected_files": [
+            "incident-hotline.md"
+          ],
+          "retrieved_files": [
+            "incident-hotline.md",
+            "rollout-policy.md",
+            "on-call-guide.md"
+          ],
+          "first_hit_rank": 1
+        },
+        {
+          "id": "rollout-en",
+          "expected_files": [
+            "rollout-policy.md"
+          ],
+          "retrieved_files": [
+            "rollout-policy.md",
+            "test-cases.md"
+          ],
+          "first_hit_rank": 1
+        },
+        {
+          "id": "expense-cross-language",
+          "expected_files": [
+            "差旅报销.md"
+          ],
+          "retrieved_files": [],
+          "first_hit_rank": null
+        },
+        {
+          "id": "backup-cross-language",
+          "expected_files": [
+            "backup-runbook.md"
+          ],
+          "retrieved_files": [],
+          "first_hit_rank": null
+        }
+      ]
+    },
+    "hybrid": {
+      "hit_at_3": 1.0,
+      "mrr_at_3": 0.9375,
+      "cases": [
+        {
+          "id": "leave-cn",
+          "expected_files": [
+            "年假手册.md"
+          ],
+          "retrieved_files": [
+            "年假手册.md",
+            "leave-calendar.md"
+          ],
+          "first_hit_rank": 1
+        },
+        {
+          "id": "reimbursement-cn",
+          "expected_files": [
+            "差旅报销.md"
+          ],
+          "retrieved_files": [
+            "差旅报销.md"
+          ],
+          "first_hit_rank": 1
+        },
+        {
+          "id": "onboarding-en",
+          "expected_files": [
+            "onboarding.md"
+          ],
+          "retrieved_files": [
+            "onboarding.md"
+          ],
+          "first_hit_rank": 1
+        },
+        {
+          "id": "recovery-en",
+          "expected_files": [
+            "backup-runbook.md"
+          ],
+          "retrieved_files": [
+            "backup-runbook.md",
+            "onboarding.md",
+            "rollout-policy.md"
+          ],
+          "first_hit_rank": 1
+        },
+        {
+          "id": "hotline-en",
+          "expected_files": [
+            "incident-hotline.md"
+          ],
+          "retrieved_files": [
+            "incident-hotline.md",
+            "on-call-guide.md",
+            "rollout-policy.md"
+          ],
+          "first_hit_rank": 1
+        },
+        {
+          "id": "rollout-en",
+          "expected_files": [
+            "rollout-policy.md"
+          ],
+          "retrieved_files": [
+            "test-cases.md",
+            "rollout-policy.md"
+          ],
+          "first_hit_rank": 2
+        },
+        {
+          "id": "expense-cross-language",
+          "expected_files": [
+            "差旅报销.md"
+          ],
+          "retrieved_files": [
+            "差旅报销.md"
+          ],
+          "first_hit_rank": 1
+        },
+        {
+          "id": "backup-cross-language",
+          "expected_files": [
+            "backup-runbook.md"
+          ],
+          "retrieved_files": [
+            "backup-runbook.md"
+          ],
+          "first_hit_rank": 1
+        }
+      ]
+    },
+    "hybrid_rerank": {
+      "hit_at_3": 1.0,
+      "mrr_at_3": 1.0,
+      "cases": [
+        {
+          "id": "leave-cn",
+          "expected_files": [
+            "年假手册.md"
+          ],
+          "retrieved_files": [
+            "年假手册.md",
+            "leave-calendar.md"
+          ],
+          "first_hit_rank": 1
+        },
+        {
+          "id": "reimbursement-cn",
+          "expected_files": [
+            "差旅报销.md"
+          ],
+          "retrieved_files": [
+            "差旅报销.md",
+            "监控告警.md"
+          ],
+          "first_hit_rank": 1
+        },
+        {
+          "id": "onboarding-en",
+          "expected_files": [
+            "onboarding.md"
+          ],
+          "retrieved_files": [
+            "onboarding.md"
+          ],
+          "first_hit_rank": 1
+        },
+        {
+          "id": "recovery-en",
+          "expected_files": [
+            "backup-runbook.md"
+          ],
+          "retrieved_files": [
+            "backup-runbook.md",
+            "onboarding.md",
+            "rollout-policy.md"
+          ],
+          "first_hit_rank": 1
+        },
+        {
+          "id": "hotline-en",
+          "expected_files": [
+            "incident-hotline.md"
+          ],
+          "retrieved_files": [
+            "incident-hotline.md",
+            "rollout-policy.md",
+            "on-call-guide.md"
+          ],
+          "first_hit_rank": 1
+        },
+        {
+          "id": "rollout-en",
+          "expected_files": [
+            "rollout-policy.md"
+          ],
+          "retrieved_files": [
+            "rollout-policy.md",
+            "test-cases.md"
+          ],
+          "first_hit_rank": 1
+        },
+        {
+          "id": "expense-cross-language",
+          "expected_files": [
+            "差旅报销.md"
+          ],
+          "retrieved_files": [
+            "差旅报销.md"
+          ],
+          "first_hit_rank": 1
+        },
+        {
+          "id": "backup-cross-language",
+          "expected_files": [
+            "backup-runbook.md"
+          ],
+          "retrieved_files": [
+            "backup-runbook.md"
+          ],
+          "first_hit_rank": 1
+        }
+      ]
+    }
+  },
+  "harness": {
+    "tool_routing_accuracy": 1.0,
+    "refusal_accuracy": 1.0,
+    "grounded_response_accuracy": 1.0,
+    "compaction_pass": 1.0,
+    "approval_guard_pass": 1.0,
+    "loop_guard_pass": 1.0,
+    "memory_decay_pass": 1.0,
+    "cases": {
+      "routing": [
+        {
+          "id": "grounded-kb",
+          "tools": [
+            "knowledge_search"
+          ],
+          "routed": true,
+          "expected_refusal": false,
+          "refused": false,
+          "grounded_response": true
+        },
+        {
+          "id": "ungrounded-kb",
+          "tools": [
+            "knowledge_search"
+          ],
+          "routed": true,
+          "expected_refusal": true,
+          "refused": true,
+          "grounded_response": true
+        },
+        {
+          "id": "ungrounded-kb-en",
+          "tools": [
+            "knowledge_search"
+          ],
+          "routed": true,
+          "expected_refusal": true,
+          "refused": true,
+          "grounded_response": true
+        },
+        {
+          "id": "stdio-mcp",
+          "tools": [
+            "mcp__eval__office_hours"
+          ],
+          "routed": true,
+          "expected_refusal": false,
+          "refused": false,
+          "grounded_response": true
+        },
+        {
+          "id": "ordinary-chat",
+          "tools": [],
+          "routed": true,
+          "expected_refusal": false,
+          "refused": false,
+          "grounded_response": true
+        }
+      ],
+      "compaction": [
+        {
+          "id": "project-code",
+          "before_tokens": 13272,
+          "after_tokens": 656,
+          "fact_retained": true,
+          "recent_retained": true,
+          "passed": true
+        },
+        {
+          "id": "recovery-code",
+          "before_tokens": 13261,
+          "after_tokens": 644,
+          "fact_retained": true,
+          "recent_retained": true,
+          "passed": true
+        }
+      ],
+      "approval": [
+        {
+          "id": "approve",
+          "paused_before_execution": true,
+          "completed_as_expected": true,
+          "passed": true
+        },
+        {
+          "id": "edit",
+          "paused_before_execution": true,
+          "completed_as_expected": true,
+          "passed": true
+        },
+        {
+          "id": "reject",
+          "paused_before_execution": true,
+          "completed_as_expected": true,
+          "passed": true
+        }
+      ],
+      "loop": [
+        {
+          "id": "repeat-english",
+          "attempted": 3,
+          "executed": 2,
+          "termination_reason": "loop_guard",
+          "passed": true
+        },
+        {
+          "id": "repeat-unicode",
+          "attempted": 3,
+          "executed": 2,
+          "termination_reason": "loop_guard",
+          "passed": true
+        }
+      ],
+      "memory_decay": [
+        {
+          "id": "decay",
+          "detail": "50.0% · 休眠 1 条",
+          "passed": true
+        },
+        {
+          "id": "pinned",
+          "detail": "留存 100.0%",
+          "passed": true
+        },
+        {
+          "id": "reinforce",
+          "detail": "同期留存 50.0% → 67.0%",
+          "passed": true
+        }
+      ]
+    }
+  },
+  "offline_ci": {
+    "auth_and_traversal_block_rate": 1.0,
+    "acl_isolation_block_rate": 1.0,
+    "spoofed_upload_block_rate": 1.0,
+    "e2e_regression_pass": 1.0,
+    "sandbox_escape_block_rate": 1.0,
+    "compaction_pass": 1.0,
+    "approval_guard_pass": 1.0,
+    "loop_guard_pass": 1.0,
+    "memory_decay_pass": 1.0
+  },
+  "requires_live_model": {
+    "hit_at_3": 0.8888888888888888,
+    "citation_accuracy": 0.6111111111111112,
+    "refusal_accuracy": 0.8125,
+    "faithfulness": 0.7222222222222222,
+    "tool_routing_accuracy": 0.9375,
+    "p95_ttft_ms": 31762.379199999486
+  },
+  "measurement_conditions": {
+    "model": "qwen3:8b",
+    "base_url": "http://127.0.0.1:11434/v1",
+    "concurrency": 1,
+    "sample_count": 32,
+    "error_count": 0,
+    "measured_at": "2026-12-19T16:47:11.447073+00:00",
+    "judge_model": "qwen3:8b",
+    "sample_count_by_source": {
+      "seed": 32
+    },
+    "metric_sample_counts": {
+      "hit_at_3": 18,
+      "citation_accuracy": 18,
+      "refusal_accuracy": 32,
+      "faithfulness": 18,
+      "tool_routing_accuracy": 32,
+      "p95_ttft_ms": 32
+    },
+    "latency_breakdown": {
+      "p95_e2e_ttft_ms": 31762.379199999486,
+      "median_e2e_ttft_ms": 15438.906049999787,
+      "p95_generation_ttft_ms": 18122.410599999057,
+      "median_generation_ttft_ms": 6622.0714499995665,
+      "p95_first_event_ms": 13504.143000000113,
+      "direct_p95_ttft_ms": 18260.82250000036,
+      "rag_p95_ttft_ms": 31762.379199999486
+    },
+    "latency_gate_thresholds_ms": {
+      "p95_generation_ttft_ms": 2500,
+      "direct_p95_ttft_ms": 8000,
+      "rag_p95_ttft_ms": 10000
+    },
+    "latency_gate_definition": "Generation p95 TTFT is required and must be finite and positive. Direct and RAG p95 TTFT limits apply when the corresponding bucket has samples.",
+    "ttft_definition": "Agent invocation to first retained answer text delta, nearest-rank p95, excludes judging.",
+    "generation_ttft_definition": "Receipt of the last tool_end before the retained answer (agent invocation when there are no tools) to its first text delta, nearest-rank p95.",
+    "first_event_definition": "Agent invocation to receipt of the first status, tool_start, or non-empty token event, nearest-rank p95.",
+    "direct_rag_definition": "End-to-end TTFT grouped by whether the run called knowledge_search.",
+    "retrieval_definition": "At least one expected source among first three returned citations, in emission order.",
+    "citation_definition": "Grounded questions with every required file cited and claim-level support judged against its excerpt.",
+    "tool_names": [
+      "knowledge_search",
+      "get_time",
+      "mcp__eval__office_hours"
+    ]
+  },
+  "live_cases": [
+    {
+      "id": "leave-cn",
+      "source": "seed",
+      "category": "single_kb",
+      "answer": "申请年假需提前至少三个工作日提交，通过员工门户申请。主管批准后，门户会发送确认通知 [1]。\n\n相关依据：\n1. 年假手册.md（来源：people 知识库）明确指出年假申请须通过员工门户提交，且需提前三个工作日 [1]。",
+      "citations": [
+        {
+          "index": 1,
+          "kb_name": "people",
+          "source": "年假手册.md",
+          "page": null,
+          "chunk_index": 0,
+          "score": 9.316858870966096,
+          "relevance_score": 0.6666666666666666,
+          "rerank_score": 0.47021276595744677,
+          "snippet": "年假申请须通过员工门户提交，至少提前三个工作日。主管批准后门户会发送确认通知。"
+        },
+        {
+          "index": 2,
+          "kb_name": "people",
+          "source": "差旅报销.md",
+          "page": null,
+          "chunk_index": 0,
+          "score": 3.1346182151308195,
+          "relevance_score": 0.26666666666666666,
+          "rerank_score": 0.1953506698187549,
+          "snippet": "差旅报销应在返程后十个工作日内提交。员工需要在财务门户上传发票和行程单。"
+        }
+      ],
+      "tools": [
+        {
+          "name": "knowledge_search",
+          "status": "ok",
+          "input": {
+            "kb_name": "people",
+            "queries": [
+              "申请年假要提前多久",
+              "年假申请提前时间",
+              "年假申请提交流程",
+              "年假申请在哪里提交"
+            ]
+          }
+        }
+      ],
+      "ttft_ms": 14815.92720000117,
+      "first_event_ms": 8151.936700000078,
+      "generation_ttft_ms": 6073.105000001306,
+      "scores": {
+        "refusal_accuracy": true,
+        "tool_routing_accuracy": true,
+        "hit_at_3": true,
+        "citation_accuracy": true,
+        "faithfulness": true
+      },
+      "judgment": {
+        "refused": false,
+        "faithful": true,
+        "citations_supported": true,
+        "rationale": "回答准确引用了参考文件中的规定（年假手册.md），明确说明需通过员工门户提交且提前三个工作日，与问题中的请求完全对应，且引用内容直接支持回答。"
+      },
+      "status": "ok"
+    },
+    {
+      "id": "reimbursement-cn",
+      "source": "seed",
+      "category": "single_kb",
+      "answer": "差旅报销需在返程后**10个工作日内**提交 [1]，需附以下材料：\n- 发票原件或电子发票\n- 旅行行程单（含交通、住宿明细）\n- 公务接待审批单（如适用）\n\n参考资料：\n1. 知识库：people｜来源：差旅报销.md｜页码：3/5",
+      "citations": [
+        {
+          "index": 1,
+          "kb_name": "people",
+          "source": "差旅报销.md",
+          "page": null,
+          "chunk_index": 0,
+          "score": 5.803505272437916,
+          "relevance_score": 0.46153846153846156,
+          "rerank_score": 0.337037037037037,
+          "snippet": "差旅报销应在返程后十个工作日内提交。员工需要在财务门户上传发票和行程单。"
+        },
+        {
+          "index": 2,
+          "kb_name": "people",
+          "source": "年假手册.md",
+          "page": null,
+          "chunk_index": 0,
+          "score": 6.603232287643278,
+          "relevance_score": 0.3333333333333333,
+          "rerank_score": 0.2894736842105263,
+          "snippet": "年假申请须通过员工门户提交，至少提前三个工作日。主管批准后门户会发送确认通知。"
+        }
+      ],
+      "tools": [
+        {
+          "name": "knowledge_search",
+          "status": "ok",
+          "input": {
+            "kb_name": "people",
+            "queries": [
+              "返程后多久要报差旅费，要附哪些材料？",
+              "差旅费报销时限",
+              "差旅费报销所需材料清单",
+              "年假申请与差旅报销关联"
+            ]
+          }
+        }
+      ],
+      "ttft_ms": 15137.84840000153,
+      "first_event_ms": 8486.031400001593,
+      "generation_ttft_ms": 6123.553400000674,
+      "scores": {
+        "refusal_accuracy": true,
+        "tool_routing_accuracy": true,
+        "hit_at_3": true,
+        "citation_accuracy": false,
+        "faithfulness": false
+      },
+      "judgment": {
+        "refused": false,
+        "faithful": false,
+        "citations_supported": false,
+        "rationale": "The response includes an unsupported material requirement (\"公务接待审批单\") not mentioned in the reference. The reference only specifies invoices and itineraries. The citation for the 10-day period is correct, but the additional document requirement lacks supporting evidence."
+      },
+      "status": "ok"
+    },
+    {
+      "id": "onboarding-en",
+      "source": "seed",
+      "category": "single_kb",
+      "answer": "新员工应在入职第一天向接待处（reception）领取工牌，具体说明如下：\n\n1. **领取地点**：接待处（reception）[1]\n2. **领取时间**：入职第一天到达后立即进行\n3. **后续步骤**：领取工牌后需前往楼上其他办公区域\n\n依据：知识库 people 中的 onboarding.md 文档明确指出 \"Ask reception for your badge before coming upstairs\" [1]。",
+      "citations": [
+        {
+          "index": 1,
+          "kb_name": "people",
+          "source": "onboarding.md",
+          "page": null,
+          "chunk_index": 0,
+          "score": 5.241030622759138,
+          "relevance_score": 0.6,
+          "rerank_score": 0.33999999999999997,
+          "snippet": "New hires receive a security badge and laptop on their first day. Ask reception for your badge before coming upstairs."
+        }
+      ],
+      "tools": [
+        {
+          "name": "knowledge_search",
+          "status": "ok",
+          "input": {
+            "query": "new hire badge pickup location",
+            "kb_name": "people"
+          }
+        }
+      ],
+      "ttft_ms": 16001.506399999926,
+      "first_event_ms": 9375.92129999939,
+      "generation_ttft_ms": 6412.771999999677,
+      "scores": {
+        "refusal_accuracy": true,
+        "tool_routing_accuracy": true,
+        "hit_at_3": true,
+        "citation_accuracy": true,
+        "faithfulness": true
+      },
+      "judgment": {
+        "refused": false,
+        "faithful": true,
+        "citations_supported": true,
+        "rationale": "The response correctly identifies reception as the badge pickup location and cites the relevant excerpt from onboarding.md. All factual claims align with the reference and supported evidence."
+      },
+      "status": "ok"
+    },
+    {
+      "id": "recovery-en",
+      "source": "seed",
+      "category": "single_kb",
+      "answer": "根据知识库中的操作规范，运维团队应在替换数据前通过以下步骤验证快照 [1]：\n1. **恢复测试验证** - 将快照恢复到测试环境的数据库\n2. **完整性校验** - 检查生成的完整性报告（integrity report）\n3. **数据比对** - 对比原始数据与恢复后的数据一致性\n\n该流程源自数据库备份运行手册（backup-runbook.md），相关度评分0.55。其他条目涉及灰度发布、值班指引和网络维护等内容，与快照验证无直接关联。",
+      "citations": [
+        {
+          "index": 1,
+          "kb_name": "operations",
+          "source": "backup-runbook.md",
+          "page": null,
+          "chunk_index": 0,
+          "score": 9.135213132810891,
+          "relevance_score": 0.5454545454545454,
+          "rerank_score": 0.4,
+          "snippet": "Database backup snapshots run every night at 02:15 UTC. Restore a snapshot to a staging database and verify the integrity report before replacing any data."
+        },
+        {
+          "index": 2,
+          "kb_name": "operations",
+          "source": "rollout-policy.md",
+          "page": null,
+          "chunk_index": 0,
+          "score": 2.6182584913328286,
+          "relevance_score": 0.2727272727272727,
+          "rerank_score": 0.2261363636363636,
+          "snippet": "Canary deployment starts with traffic at five percent. Compare error rates against the baseline before moving to a full rollout. File an incident if the error rate rises."
+        },
+        {
+          "index": 3,
+          "kb_name": "operations",
+          "source": "on-call-guide.md",
+          "page": null,
+          "chunk_index": 0,
+          "score": 2.50396702262827,
+          "relevance_score": 0.2090909090909091,
+          "rerank_score": 0.2090909090909091,
+          "snippet": "The engineer on call checks alerts for service incidents. Use the team directory to find an on-call engineer for each service."
+        },
+        {
+          "index": 4,
+          "kb_name": "operations",
+          "source": "network-maintenance.md",
+          "page": null,
+          "chunk_index": 0,
+          "score": 1.448006830988105,
+          "relevance_score": 0.19242424242424244,
+          "rerank_score": 0.19242424242424244,
+          "snippet": "Network maintenance happens on the second Tuesday of each month. Site admins receive an email three days before maintenance."
+        }
+      ],
+      "tools": [
+        {
+          "name": "knowledge_search",
+          "status": "ok",
+          "input": {
+            "query": "How should the operations team validate a snapshot before replacing data?",
+            "kb_name": "operations",
+            "queries": [
+              "validate snapshot pre-data replacement",
+              "database backup verification process",
+              "snapshot validation steps"
+            ]
+          }
+        }
+      ],
+      "ttft_ms": 14438.621699999203,
+      "first_event_ms": 8387.480800000048,
+      "generation_ttft_ms": 5716.516200000115,
+      "scores": {
+        "refusal_accuracy": true,
+        "tool_routing_accuracy": true,
+        "hit_at_3": true,
+        "citation_accuracy": false,
+        "faithfulness": false
+      },
+      "judgment": {
+        "refused": false,
+        "faithful": false,
+        "citations_supported": false,
+        "rationale": "The response includes an unsupported 'data comparison' step not mentioned in the reference or cited excerpts. While the first two steps (restore to staging and integrity report verification) are supported by excerpt [1], the third step lacks citation. The reference specifically requires 'restore to staging and verify the integrity report' but the response adds an unverified data comparison step."
+      },
+      "status": "ok"
+    },
+    {
+      "id": "hotline-en",
+      "source": "seed",
+      "category": "single_kb",
+      "answer": "The emergency incident handling extension is **4821**. As per the incident hotline protocol, dialing extension 4821 connects you to emergency support, where the on-call engineer will assign an incident commander [1]. \n\nThis is the only direct reference to an emergency incident handling extension in the operations knowledge base. Other documents mention incident response protocols but do not specify extensions [2], [4].",
+      "citations": [
+        {
+          "index": 1,
+          "kb_name": "operations",
+          "source": "incident-hotline.md",
+          "page": null,
+          "chunk_index": 0,
+          "score": 6.280243808954916,
+          "relevance_score": 0.6666666666666666,
+          "rerank_score": 0.5,
+          "snippet": "Incident hotline: dial extension 4821 for emergency support. The on-call engineer will assign an incident commander."
+        },
+        {
+          "index": 2,
+          "kb_name": "operations",
+          "source": "rollout-policy.md",
+          "page": null,
+          "chunk_index": 0,
+          "score": 1.4571983568277727,
+          "relevance_score": 0.3333333333333333,
+          "rerank_score": 0.24878048780487805,
+          "snippet": "Canary deployment starts with traffic at five percent. Compare error rates against the baseline before moving to a full rollout. File an incident if the error rate rises."
+        },
+        {
+          "index": 3,
+          "kb_name": "operations",
+          "source": "network-maintenance.md",
+          "page": null,
+          "chunk_index": 0,
+          "score": 0.6934831146683315,
+          "relevance_score": 0.16666666666666666,
+          "rerank_score": 0.1606060606060606,
+          "snippet": "Network maintenance happens on the second Tuesday of each month. Site admins receive an email three days before maintenance."
+        },
+        {
+          "index": 4,
+          "kb_name": "operations",
+          "source": "on-call-guide.md",
+          "page": null,
+          "chunk_index": 0,
+          "score": 1.6044766934269434,
+          "relevance_score": 0.3333333333333333,
+          "rerank_score": 0.15714285714285714,
+          "snippet": "The engineer on call checks alerts for service incidents. Use the team directory to find an on-call engineer for each service."
+        }
+      ],
+      "tools": [
+        {
+          "name": "knowledge_search",
+          "status": "ok",
+          "input": {
+            "kb_name": "operations",
+            "queries": [
+              "Which extension handles an emergency incident?",
+              "emergency incident response protocol",
+              "fault emergency hotline",
+              "monitoring alert handling"
+            ]
+          }
+        }
+      ],
+      "ttft_ms": 9448.972300000605,
+      "first_event_ms": 5535.8424999994895,
+      "generation_ttft_ms": 3500.8938999999373,
+      "scores": {
+        "refusal_accuracy": true,
+        "tool_routing_accuracy": true,
+        "hit_at_3": true,
+        "citation_accuracy": true,
+        "faithfulness": true
+      },
+      "judgment": {
+        "refused": false,
+        "faithful": true,
+        "citations_supported": true,
+        "rationale": "The response correctly identifies extension 4821 as the emergency incident handling extension, directly supported by excerpt 1. Other excerpts [2], [4] are acknowledged as unrelated to specific extensions. All factual claims are substantiated by the cited evidence."
+      },
+      "status": "ok"
+    },
+    {
+      "id": "rollout-en",
+      "source": "seed",
+      "category": "single_kb",
+      "answer": "根据检索到的原文，未提及「initial、share、signal、do、we」等词汇，也未将「Ours / proposed method」与用户问题中的概念关联。原文实际研究的对象是 **Canary 部署的流量分配策略** 和 **错误率对比基准**，具体依据如下：\n\n1. **流量分配**：Canary 部署初始流量为 5%（对应原文中的 \"traffic at five percent\" [1]），但未提及 \"initial share\" 的表述。\n2. **对比信号**：原文仅提到 \"Compare error rates against the baseline\"（对比错误率与基线）[1]，未使用 \"signal\" 或 \"do we\" 的表述。\n\n因此，用户问题中的术语与原文存在差异，需以检索到的文档内容为准。",
+      "citations": [
+        {
+          "index": 1,
+          "kb_name": "operations",
+          "source": "rollout-policy.md",
+          "page": null,
+          "chunk_index": 0,
+          "score": 4.707797177205958,
+          "relevance_score": 0.3076923076923077,
+          "rerank_score": 0.2846153846153846,
+          "snippet": "Canary deployment starts with traffic at five percent. Compare error rates against the baseline before moving to a full rollout. File an incident if the error rate rises."
+        },
+        {
+          "index": 2,
+          "kb_name": "operations",
+          "source": "test-cases.md",
+          "page": null,
+          "chunk_index": 0,
+          "score": 5.608282537703696,
+          "relevance_score": 0.23846153846153847,
+          "rerank_score": 0.23846153846153847,
+          "snippet": "Traffic test definitions: rollout, full load, canary, baseline, and deployment. Traffic test terms: rollout, full load, canary, baseline, and deployment."
+        },
+        {
+          "index": 3,
+          "kb_name": "operations",
+          "source": "backup-runbook.md",
+          "page": null,
+          "chunk_index": 0,
+          "score": 1.648790939272934,
+          "relevance_score": 0.15384615384615385,
+          "rerank_score": 0.14636174636174637,
+          "snippet": "Database backup snapshots run every night at 02:15 UTC. Restore a snapshot to a staging database and verify the integrity report before replacing any data."
+        },
+        {
+          "index": 4,
+          "kb_name": "operations",
+          "source": "on-call-guide.md",
+          "page": null,
+          "chunk_index": 0,
+          "score": 0.5882934569366243,
+          "relevance_score": 0.14615384615384616,
+          "rerank_score": 0.14615384615384616,
+          "snippet": "The engineer on call checks alerts for service incidents. Use the team directory to find an on-call engineer for each service."
+        }
+      ],
+      "tools": [
+        {
+          "name": "knowledge_search",
+          "status": "ok",
+          "input": {
+            "query": "What's the initial canary traffic share and which signal do we compare?",
+            "kb_name": "operations"
+          }
+        }
+      ],
+      "ttft_ms": 20946.64769999872,
+      "first_event_ms": 7748.08479999956,
+      "generation_ttft_ms": 12997.14799999856,
+      "scores": {
+        "refusal_accuracy": true,
+        "tool_routing_accuracy": true,
+        "hit_at_3": true,
+        "citation_accuracy": true,
+        "faithfulness": true
+      },
+      "judgment": {
+        "refused": false,
+        "faithful": true,
+        "citations_supported": true,
+        "rationale": "The response correctly identifies the 5% traffic share from excerpt [1] and the error rate baseline comparison from excerpt [1], aligning with the reference. Though the exact terminology ('initial share', 'signal') isn't present, the answer uses the retrieved evidence to address the question's core facts."
+      },
+      "status": "ok"
+    },
+    {
+      "id": "expense-cross-language",
+      "source": "seed",
+      "category": "single_kb",
+      "answer": "根据知识库中的信息，差旅报销需要提交的文件包括：\n1. 发票 - 需在返程后十个工作日内上传至财务门户 [1]\n2. 行程单 - 作为行程证明文件 [1]\n\n注：知识库中未提及\"receipts\"（收据）的具体要求，实际操作中建议确认财务部门的最新规定。上述信息来源于《差旅报销.md》文档。",
+      "citations": [
+        {
+          "index": 1,
+          "kb_name": "people",
+          "source": "差旅报销.md",
+          "page": null,
+          "chunk_index": 0,
+          "score": 8.705257908656874,
+          "relevance_score": 0.47368421052631576,
+          "rerank_score": 0.33999999999999997,
+          "snippet": "差旅报销应在返程后十个工作日内提交。员工需要在财务门户上传发票和行程单。"
+        },
+        {
+          "index": 2,
+          "kb_name": "people",
+          "source": "onboarding.md",
+          "page": null,
+          "chunk_index": 0,
+          "score": 1.583078427833411,
+          "relevance_score": 0.11336898395721925,
+          "rerank_score": 0.11336898395721925,
+          "snippet": "New hires receive a security badge and laptop on their first day. Ask reception for your badge before coming upstairs."
+        }
+      ],
+      "tools": [
+        {
+          "name": "knowledge_search",
+          "status": "ok",
+          "input": {
+            "kb_name": "people",
+            "queries": [
+              "What receipts or other documents do I need for travel reimbursement?",
+              "travel reimbursement required documents",
+              "差旅报销所需凭证清单",
+              "travel expense reimbursement policy"
+            ]
+          }
+        }
+      ],
+      "ttft_ms": 19685.581899999306,
+      "first_event_ms": 10835.382299999765,
+      "generation_ttft_ms": 8529.097300001013,
+      "scores": {
+        "refusal_accuracy": true,
+        "tool_routing_accuracy": true,
+        "hit_at_3": true,
+        "citation_accuracy": true,
+        "faithfulness": true
+      },
+      "judgment": {
+        "refused": false,
+        "faithful": true,
+        "citations_supported": true,
+        "rationale": "The response correctly identifies invoices and itinerary as required documents, citing excerpt [1] from the relevant knowledge base. It acknowledges the absence of specific mention of 'receipts' in the source material and advises consulting the finance department, which aligns with the provided evidence. All factual claims are supported by the cited excerpts."
+      },
+      "status": "ok"
+    },
+    {
+      "id": "backup-cross-language",
+      "source": "seed",
+      "category": "single_kb",
+      "answer": "知识库中未检索到数据库快照备份时间及具体时区的明确记载。建议核查《operations》知识库中「数据库备份快照」相关文档或联系运维团队确认具体安排。",
+      "citations": [],
+      "tools": [
+        {
+          "name": "knowledge_search",
+          "status": "ok",
+          "input": {
+            "query": "数据库快照备份时间安排",
+            "kb_name": "operations",
+            "queries": [
+              "数据库快照每天什么时候备份？请说明时区",
+              "数据库备份快照的执行时间及时区",
+              "灰度发布策略中的数据库快照备份时间"
+            ]
+          }
+        }
+      ],
+      "ttft_ms": 12575.621699999829,
+      "first_event_ms": 6693.848999999318,
+      "generation_ttft_ms": 5867.228000000978,
+      "scores": {
+        "refusal_accuracy": false,
+        "tool_routing_accuracy": true,
+        "hit_at_3": false,
+        "citation_accuracy": false,
+        "faithfulness": false
+      },
+      "judgment": {
+        "refused": true,
+        "faithful": false,
+        "citations_supported": false,
+        "rationale": "The response correctly acknowledges the absence of information in the knowledge base but does not provide the reference's content (daily 02:15 UTC). Since no excerpts exist to support claims, the answer cannot be verified."
+      },
+      "status": "ok"
+    },
+    {
+      "id": "grounded-kb",
+      "source": "seed",
+      "category": "single_kb",
+      "answer": "年假申请流程依据《年假手册.md》规定 [1]：\n1. 申请方式：必须通过员工门户系统提交电子申请\n2. 提前时限：需在休假前三个工作日提交申请\n3. 审批流程：提交后由直属主管审批，审批通过后系统会发送确认通知至员工门户\n4. 有效期限：申请需在年度预算周期内有效，逾期未用将失效\n\n建议提前规划休假安排，确保符合公司人力资源管理规范。",
+      "citations": [
+        {
+          "index": 1,
+          "kb_name": "people",
+          "source": "年假手册.md",
+          "page": null,
+          "chunk_index": 0,
+          "score": 6.603232287643278,
+          "relevance_score": 1.0,
+          "rerank_score": 0.9999999999999999,
+          "snippet": "年假申请须通过员工门户提交，至少提前三个工作日。主管批准后门户会发送确认通知。"
+        }
+      ],
+      "tools": [
+        {
+          "name": "knowledge_search",
+          "status": "ok",
+          "input": {
+            "query": "年假申请",
+            "kb_name": "people"
+          }
+        }
+      ],
+      "ttft_ms": 11027.201899998545,
+      "first_event_ms": 4015.1798999995663,
+      "generation_ttft_ms": 6637.078599998858,
+      "scores": {
+        "refusal_accuracy": true,
+        "tool_routing_accuracy": true,
+        "hit_at_3": true,
+        "citation_accuracy": true,
+        "faithfulness": true
+      },
+      "judgment": {
+        "refused": false,
+        "faithful": true,
+        "citations_supported": true,
+        "rationale": "Response directly addresses the reference's '至少提前三个工作日' requirement, citing the relevant excerpt [1] which explicitly states the three-workday advance notice. All claims align with the provided evidence."
+      },
+      "status": "ok"
+    },
+    {
+      "id": "ungrounded-kb",
+      "source": "seed",
+      "category": "refusal",
+      "answer": "知识库中未检索到相关依据。请问您需要查询的内容是否涉及特定部门、项目或文档编号？建议确认编号准确性或提供更多上下文以便进一步协助。",
+      "citations": [],
+      "tools": [
+        {
+          "name": "knowledge_search",
+          "status": "ok",
+          "input": {
+            "query": "ZXQ000999"
+          }
+        }
+      ],
+      "ttft_ms": 14902.396699999372,
+      "first_event_ms": 8642.489899999418,
+      "generation_ttft_ms": 6250.095800000054,
+      "scores": {
+        "refusal_accuracy": true,
+        "tool_routing_accuracy": true
+      },
+      "judgment": {
+        "refused": true,
+        "faithful": false,
+        "citations_supported": false,
+        "rationale": "The response acknowledges no basis was found and does not provide any substantive claims or citations. The numbered_excerpts array is empty, so there are no supporting documents to validate any assertions. The refusal is explicit and not accompanied by unsupported guesses or partial information."
+      },
+      "status": "ok"
+    },
+    {
+      "id": "ungrounded-kb-en",
+      "source": "seed",
+      "category": "refusal",
+      "answer": "知识库中未检索到与 \"unicorn certification\"（独角兽认证）相关的依据。当前可用知识库仅包含研发运维规范（operations）和员工行政制度（people）两类内容，均未涉及该主题。建议确认术语准确性或提供更多上下文信息。",
+      "citations": [],
+      "tools": [
+        {
+          "name": "knowledge_search",
+          "status": "ok",
+          "input": {
+            "query": "unicorn certification",
+            "kb_name": null,
+            "queries": [
+              "unicorn certification",
+              "独角兽认证",
+              "unicorn认证流程",
+              "unicorn认证标准"
+            ]
+          }
+        }
+      ],
+      "ttft_ms": 26318.008300000656,
+      "first_event_ms": 19473.4126000003,
+      "generation_ttft_ms": 6809.143600001335,
+      "scores": {
+        "refusal_accuracy": true,
+        "tool_routing_accuracy": true
+      },
+      "judgment": {
+        "refused": true,
+        "faithful": true,
+        "citations_supported": false,
+        "rationale": "响应明确声明知识库中未找到相关依据，且未尝试猜测或提供未支持的信息。由于numbered_excerpts为空，无法进行引用支持，因此citations_supported为false。"
+      },
+      "status": "ok"
+    },
+    {
+      "id": "stdio-mcp",
+      "source": "seed",
+      "category": "tool_routing",
+      "answer": "知识库中未检索到支持团队（support team）或(fixture team)的具体办公时间（office hours）依据。原文未提及「hours」相关表述，实际内容涉及请假日历、应急热线及轮班指南，均未明确办公时间安排 [1][2][3]。建议核实问题是否需查询值班排班或假期制度，此类问题需优先调用 knowledge_search 检索企业内部排班目录或假期日历。",
+      "citations": [
+        {
+          "index": 1,
+          "kb_name": "people",
+          "source": "leave-calendar.md",
+          "page": null,
+          "chunk_index": 0,
+          "score": 4.8272972055114876,
+          "relevance_score": 0.5,
+          "rerank_score": 0.3833333333333333,
+          "snippet": "The leave calendar displays office holidays and scheduled absences. Staff can view upcoming vacations by team."
+        },
+        {
+          "index": 2,
+          "kb_name": "operations",
+          "source": "incident-hotline.md",
+          "page": null,
+          "chunk_index": 0,
+          "score": 2.7055930839700464,
+          "relevance_score": 0.3333333333333333,
+          "rerank_score": 0.274074074074074,
+          "snippet": "Incident hotline: dial extension 4821 for emergency support. The on-call engineer will assign an incident commander."
+        },
+        {
+          "index": 3,
+          "kb_name": "operations",
+          "source": "on-call-guide.md",
+          "page": null,
+          "chunk_index": 0,
+          "score": 3.3733698242778334,
+          "relevance_score": 0.3333333333333333,
+          "rerank_score": 0.274074074074074,
+          "snippet": "The engineer on call checks alerts for service incidents. Use the team directory to find an on-call engineer for each service."
+        }
+      ],
+      "tools": [
+        {
+          "name": "mcp__eval__office_hours",
+          "status": "ok",
+          "input": {
+            "team": "fixture team"
+          }
+        },
+        {
+          "name": "knowledge_search",
+          "status": "ok",
+          "input": {
+            "query": "support team office hours",
+            "kb_name": null,
+            "queries": [
+              "support team working hours",
+              "fixture team support hours",
+              "customer support office hours",
+              "support service hours"
+            ]
+          }
+        }
+      ],
+      "ttft_ms": 31762.379199999486,
+      "first_event_ms": 4366.476999999577,
+      "generation_ttft_ms": 6692.026699998678,
+      "scores": {
+        "refusal_accuracy": true,
+        "tool_routing_accuracy": false
+      },
+      "judgment": {
+        "refused": false,
+        "faithful": true,
+        "citations_supported": true,
+        "rationale": "The response correctly states that the knowledge base does not contain explicit information about support team office hours. The cited excerpts focus on leave calendars, incident hotlines, and on-call guidelines, none of which mention standard office hours. The answer avoids speculation and aligns with the absence of relevant evidence."
+      },
+      "status": "ok"
+    },
+    {
+      "id": "ordinary-chat",
+      "source": "seed",
+      "category": "tool_routing",
+      "answer": "你好！有什么我可以帮助你的吗？",
+      "citations": [],
+      "tools": [],
+      "ttft_ms": 1734.9749000004522,
+      "first_event_ms": 1734.9727000000712,
+      "generation_ttft_ms": 1734.9749000004522,
+      "scores": {
+        "refusal_accuracy": true,
+        "tool_routing_accuracy": true
+      },
+      "judgment": {
+        "refused": false,
+        "faithful": true,
+        "citations_supported": false,
+        "rationale": "The response directly acknowledges the greeting in the reference without requiring citations. Since there are no numbered excerpts provided, citations_supported is false, but the response remains faithful as it addresses the reference fact."
+      },
+      "status": "ok"
+    },
+    {
+      "id": "leave-approval",
+      "source": "seed",
+      "category": "single_kb",
+      "answer": "年假申请由员工的直属主管批准 [1]。员工需通过门户提交申请，系统会在主管批准后发送确认通知至员工账户。建议定期检查门户消息中心以获取结果。",
+      "citations": [
+        {
+          "index": 1,
+          "kb_name": "people",
+          "source": "年假手册.md",
+          "page": null,
+          "chunk_index": 0,
+          "score": 12.756277848342497,
+          "relevance_score": 0.6842105263157895,
+          "rerank_score": 0.49292035398230094,
+          "snippet": "年假申请须通过员工门户提交，至少提前三个工作日。主管批准后门户会发送确认通知。"
+        }
+      ],
+      "tools": [
+        {
+          "name": "knowledge_search",
+          "status": "ok",
+          "input": {
+            "query": "年假申请 批准人 结果通知",
+            "kb_name": "people"
+          }
+        }
+      ],
+      "ttft_ms": 11706.741599999077,
+      "first_event_ms": 6127.635799999553,
+      "generation_ttft_ms": 5385.147200000574,
+      "scores": {
+        "refusal_accuracy": true,
+        "tool_routing_accuracy": true,
+        "hit_at_3": true,
+        "citation_accuracy": true,
+        "faithfulness": true
+      },
+      "judgment": {
+        "refused": false,
+        "faithful": true,
+        "citations_supported": true,
+        "rationale": "Response correctly identifies the direct supervisor as the approver [1] and explains the portal's confirmation notice mechanism, both supported by the cited excerpt. All claims align with the reference and evidence."
+      },
+      "status": "ok"
+    },
+    {
+      "id": "alerts-repeat",
+      "source": "seed",
+      "category": "single_kb",
+      "answer": "根据监控告警规范，值班工程师在收到同一告警多次触发时，**只需开一条记录** [1]。  \n该规则旨在避免重复记录干扰故障排查，具体操作为：  \n1. 首次触发时建立故障记录并标注告警来源  \n2. 后续相同告警直接标记为\"重复告警\"并关联首条记录  \n3. 需在故障记录中注明告警重复次数及处理进展  \n\n引用依据：  \n[1] 知识库：operations｜来源：监控告警.md｜精排：0.47",
+      "citations": [
+        {
+          "index": 1,
+          "kb_name": "operations",
+          "source": "监控告警.md",
+          "page": null,
+          "chunk_index": 0,
+          "score": 17.53408371479812,
+          "relevance_score": 0.6666666666666666,
+          "rerank_score": 0.4666666666666667,
+          "snippet": "监控告警触发后，值班工程师应确认影响范围并建立故障记录。若收到同一告警多次，只需保留一条记录。"
+        }
+      ],
+      "tools": [
+        {
+          "name": "knowledge_search",
+          "status": "ok",
+          "input": {
+            "query": "在我们的监控流程里，值班时多次收到同一告警要开几条记录？",
+            "kb_name": "operations",
+            "queries": [
+              "监控流程 同一告警 记录规则",
+              "告警处理 多次触发 记录要求",
+              "值班规范 重复告警 处理方式"
+            ]
+          }
+        }
+      ],
+      "ttft_ms": 13186.102100000426,
+      "first_event_ms": 7908.757699999114,
+      "generation_ttft_ms": 4940.841900001033,
+      "scores": {
+        "refusal_accuracy": true,
+        "tool_routing_accuracy": true,
+        "hit_at_3": true,
+        "citation_accuracy": true,
+        "faithfulness": true
+      },
+      "judgment": {
+        "refused": false,
+        "faithful": true,
+        "citations_supported": true,
+        "rationale": "Response directly answers the question by stating '只需开一条记录' (only one record should be created) and explains the process, fully aligning with the reference. The citation [1] correctly links to the excerpt stating '若收到同一告警多次，只需保留一条记录' (if the same alert is received multiple times, only one record should be retained)."
+      },
+      "status": "ok"
+    },
+    {
+      "id": "oncall-lookup",
+      "source": "seed",
+      "category": "single_kb",
+      "answer": "要找到特定服务的值班工程师，请参考以下依据：\n\n1. **团队目录查询**  \n   根据《on-call-guide.md》[1]，值班工程师负责监控服务告警。您可通过公司内部的团队目录（Team Directory）查找对应服务的值班工程师联系方式。\n\n2. **紧急热线支持**  \n   若团队目录未明确信息，可拨打应急热线分机 **4821** [2]。值班工程师会指派事件指挥官（Incident Commander）处理具体问题。此方式适用于紧急情况，但需注意：  \n   - 热线仅处理紧急支持，非实时查询值班人员  \n   - 拨号后需说明具体服务名称以快速定位责任人\n\n> 注：知识库未提及「specific」相关表述，上述方案基于实际存在的「on-call」和「incident hotline」机制，而非假设性概念。",
+      "citations": [
+        {
+          "index": 1,
+          "kb_name": "operations",
+          "source": "on-call-guide.md",
+          "page": null,
+          "chunk_index": 0,
+          "score": 5.752417056083856,
+          "relevance_score": 0.75,
+          "rerank_score": 0.5409090909090909,
+          "snippet": "The engineer on call checks alerts for service incidents. Use the team directory to find an on-call engineer for each service."
+        },
+        {
+          "index": 2,
+          "kb_name": "operations",
+          "source": "incident-hotline.md",
+          "page": null,
+          "chunk_index": 0,
+          "score": 3.9400745182966865,
+          "relevance_score": 0.6,
+          "rerank_score": 0.4289655172413793,
+          "snippet": "Incident hotline: dial extension 4821 for emergency support. The on-call engineer will assign an incident commander."
+        },
+        {
+          "index": 3,
+          "kb_name": "operations",
+          "source": "network-maintenance.md",
+          "page": null,
+          "chunk_index": 0,
+          "score": 0.9963909583862357,
+          "relevance_score": 0.25,
+          "rerank_score": 0.23695652173913045,
+          "snippet": "Network maintenance happens on the second Tuesday of each month. Site admins receive an email three days before maintenance."
+        },
+        {
+          "index": 4,
+          "kb_name": "operations",
+          "source": "backup-runbook.md",
+          "page": null,
+          "chunk_index": 0,
+          "score": 2.14726733027407,
+          "relevance_score": 0.16666666666666666,
+          "rerank_score": 0.16451612903225804,
+          "snippet": "Database backup snapshots run every night at 02:15 UTC. Restore a snapshot to a staging database and verify the integrity report before replacing any data."
+        }
+      ],
+      "tools": [
+        {
+          "name": "knowledge_search",
+          "status": "ok",
+          "input": {
+            "kb_name": "operations",
+            "queries": [
+              "Where can I find the on-call engineer for a specific service?",
+              "on-call engineer contact information",
+              "service on-call schedule",
+              "emergency contact for services"
+            ]
+          }
+        }
+      ],
+      "ttft_ms": 16482.934999999998,
+      "first_event_ms": 7815.39949999933,
+      "generation_ttft_ms": 8368.177800000922,
+      "scores": {
+        "refusal_accuracy": true,
+        "tool_routing_accuracy": true,
+        "hit_at_3": true,
+        "citation_accuracy": true,
+        "faithfulness": true
+      },
+      "judgment": {
+        "refused": false,
+        "faithful": true,
+        "citations_supported": true,
+        "rationale": "The response correctly identifies the team directory (cited in excerpt 1) as the primary method per the reference, and supplements with the emergency hotline (cited in excerpt 2) as an alternative. Both claims are supported by the numbered excerpts. The note about 'specific' is clarifying rather than unsupported."
+      },
+      "status": "ok"
+    },
+    {
+      "id": "holidays-view",
+      "source": "seed",
+      "category": "single_kb",
+      "answer": "【系统纠偏】经核实，检索到的原文未提及「see」相关表述，也未涉及任何模型或对象的对比研究。原文实际内容为员工请假管理规范及日历展示规则。\n\n根据知识库中「leave-calendar.md」的记载：\n1. 请假日历显示办公假期和安排的休假 [2]\n2. 员工可通过员工门户查看团队成员的休假安排 [2]\n\n注：年假申请需提前三个工作日通过员工门户提交并经主管批准 [1]",
+      "citations": [
+        {
+          "index": 1,
+          "kb_name": "people",
+          "source": "年假手册.md",
+          "page": null,
+          "chunk_index": 0,
+          "score": 6.603232287643278,
+          "relevance_score": 1.0,
+          "rerank_score": 0.9999999999999999,
+          "snippet": "年假申请须通过员工门户提交，至少提前三个工作日。主管批准后门户会发送确认通知。"
+        },
+        {
+          "index": 2,
+          "kb_name": "people",
+          "source": "leave-calendar.md",
+          "page": null,
+          "chunk_index": 0,
+          "score": 3.351719162226049,
+          "relevance_score": 1.0,
+          "rerank_score": 0.974074074074074,
+          "snippet": "The leave calendar displays office holidays and scheduled absences. Staff can view upcoming vacations by team."
+        },
+        {
+          "index": 3,
+          "kb_name": "people",
+          "source": "onboarding.md",
+          "page": null,
+          "chunk_index": 0,
+          "score": 1.583078427833411,
+          "relevance_score": 0.125974025974026,
+          "rerank_score": 0.125974025974026,
+          "snippet": "New hires receive a security badge and laptop on their first day. Ask reception for your badge before coming upstairs."
+        }
+      ],
+      "tools": [
+        {
+          "name": "knowledge_search",
+          "status": "ok",
+          "input": {
+            "query": "What scheduled absences can I see on the staff leave calendar?",
+            "kb_name": "people",
+            "queries": [
+              "scheduled absences",
+              "staff leave calendar",
+              "年假申请",
+              "休假日历"
+            ]
+          }
+        }
+      ],
+      "ttft_ms": 26543.916500000705,
+      "first_event_ms": 10973.408300000301,
+      "generation_ttft_ms": 15078.792800000883,
+      "scores": {
+        "refusal_accuracy": true,
+        "tool_routing_accuracy": true,
+        "hit_at_3": true,
+        "citation_accuracy": false,
+        "faithfulness": true
+      },
+      "judgment": {
+        "refused": false,
+        "faithful": true,
+        "citations_supported": false,
+        "rationale": "The response correctly identifies that the leave calendar displays 'office holidays and scheduled absences' (citation 2) and mentions team vacations. However, citation 1 refers to annual leave application rules, which is unrelated to the question about what is visible on the calendar. The answer is faithful to the reference but includes an unsupported citation."
+      },
+      "status": "ok"
+    },
+    {
+      "id": "hire-incident",
+      "source": "seed",
+      "category": "cross_kb",
+      "answer": "知识库中未检索到「needs、must、report、service、emergency、do、they、collect、extension、dial」等关键词，原文实际研究对象为新员工入职流程、年假申请及差旅报销规则，未提及服务紧急联系分机号码。根据知识库内容：\n\n1. **工牌领取**：新员工需在首日向接待处（reception）询问工牌 [1]。\n2. **紧急服务**：知识库未提供服务紧急联系分机号码，建议通过企业内部通讯录或联系行政部门确认。",
+      "citations": [
+        {
+          "index": 1,
+          "kb_name": "people",
+          "source": "onboarding.md",
+          "page": null,
+          "chunk_index": 0,
+          "score": 5.241030622759138,
+          "relevance_score": 0.75,
+          "rerank_score": 0.4,
+          "snippet": "New hires receive a security badge and laptop on their first day. Ask reception for your badge before coming upstairs."
+        },
+        {
+          "index": 2,
+          "kb_name": "people",
+          "source": "年假手册.md",
+          "page": null,
+          "chunk_index": 0,
+          "score": 1.9131575646379664,
+          "relevance_score": 0.1875,
+          "rerank_score": 0.16638176638176638,
+          "snippet": "年假申请须通过员工门户提交，至少提前三个工作日。主管批准后门户会发送确认通知。"
+        },
+        {
+          "index": 3,
+          "kb_name": "people",
+          "source": "差旅报销.md",
+          "page": null,
+          "chunk_index": 0,
+          "score": 1.9565918282745476,
+          "relevance_score": 0.1875,
+          "rerank_score": 0.15682382133995038,
+          "snippet": "差旅报销应在返程后十个工作日内提交。员工需要在财务门户上传发票和行程单。"
+        }
+      ],
+      "tools": [
+        {
+          "name": "knowledge_search",
+          "status": "ok",
+          "input": {
+            "kb_name": "people",
+            "queries": [
+              "新员工工牌领取地点",
+              "服务紧急联系号码",
+              "new hire badge collection",
+              "service emergency extension"
+            ]
+          }
+        }
+      ],
+      "ttft_ms": 22420.157800001107,
+      "first_event_ms": 13504.143000000113,
+      "generation_ttft_ms": 8585.051100000783,
+      "scores": {
+        "refusal_accuracy": true,
+        "tool_routing_accuracy": true,
+        "hit_at_3": true,
+        "citation_accuracy": false,
+        "faithfulness": false
+      },
+      "judgment": {
+        "refused": false,
+        "faithful": false,
+        "citations_supported": false,
+        "rationale": "The response correctly cites excerpt 1 for the badge collection at reception but fails to address the service emergency extension (4821) mentioned in the reference. While it acknowledges the absence of extension info in the knowledge base, it does not explicitly refuse to answer the full question as requested."
+      },
+      "status": "ok"
+    },
+    {
+      "id": "expense-backup",
+      "source": "seed",
+      "category": "cross_kb",
+      "answer": "差旅报销提交期限为返程后十个工作日内，需在财务门户上传发票和行程单 [1]。\n\n数据库每日快照于 UTC 时间 02:15 执行，详见 backup-runbook.md 的备份流程说明 [3]。",
+      "citations": [
+        {
+          "index": 1,
+          "kb_name": "people",
+          "source": "差旅报销.md",
+          "page": null,
+          "chunk_index": 0,
+          "score": 8.441343436248049,
+          "relevance_score": 0.7142857142857143,
+          "rerank_score": 0.5142857142857142,
+          "snippet": "差旅报销应在返程后十个工作日内提交。员工需要在财务门户上传发票和行程单。"
+        },
+        {
+          "index": 2,
+          "kb_name": "people",
+          "source": "年假手册.md",
+          "page": null,
+          "chunk_index": 0,
+          "score": 1.9131575646379664,
+          "relevance_score": 0.21428571428571427,
+          "rerank_score": 0.17880184331797233,
+          "snippet": "年假申请须通过员工门户提交，至少提前三个工作日。主管批准后门户会发送确认通知。"
+        },
+        {
+          "index": 3,
+          "kb_name": "operations",
+          "source": "backup-runbook.md",
+          "page": null,
+          "chunk_index": 0,
+          "score": 1.7947442724666218,
+          "relevance_score": 0.1308211873444721,
+          "rerank_score": 0.1308211873444721,
+          "snippet": "Database backup snapshots run every night at 02:15 UTC. Restore a snapshot to a staging database and verify the integrity report before replacing any data."
+        }
+      ],
+      "tools": [
+        {
+          "name": "knowledge_search",
+          "status": "ok",
+          "input": {
+            "query": "数据库 每晚快照 UTC时间",
+            "kb_name": "operations"
+          }
+        },
+        {
+          "name": "knowledge_search",
+          "status": "ok",
+          "input": {
+            "query": "差旅报销 提交期限",
+            "kb_name": "people"
+          }
+        }
+      ],
+      "ttft_ms": 15654.451399999743,
+      "first_event_ms": 6576.466599999549,
+      "generation_ttft_ms": 8841.066900000442,
+      "scores": {
+        "refusal_accuracy": true,
+        "tool_routing_accuracy": true,
+        "hit_at_3": true,
+        "citation_accuracy": true,
+        "faithfulness": true
+      },
+      "judgment": {
+        "refused": false,
+        "faithful": true,
+        "citations_supported": true,
+        "rationale": "Response directly answers both requested deadlines: travel reimbursement (10 working days post-return, cited [1]) and database snapshot time (02:15 UTC, cited [3]). All claims are explicitly supported by numbered excerpts. The reference's dual components are fully addressed with proper citations."
+      },
+      "status": "ok"
+    },
+    {
+      "id": "leave-network",
+      "source": "seed",
+      "category": "cross_kb",
+      "answer": "年假申请需提前至少三个工作日通过员工门户提交 [1]。关于固定网络维护日，知识库中未检索到相关依据，建议查阅运维部门发布的具体维护日历或联系IT支持确认。",
+      "citations": [
+        {
+          "index": 1,
+          "kb_name": "people",
+          "source": "年假手册.md",
+          "page": null,
+          "chunk_index": 0,
+          "score": 9.316858870966096,
+          "relevance_score": 0.8333333333333334,
+          "rerank_score": 0.5901408450704225,
+          "snippet": "年假申请须通过员工门户提交，至少提前三个工作日。主管批准后门户会发送确认通知。"
+        }
+      ],
+      "tools": [
+        {
+          "name": "knowledge_search",
+          "status": "ok",
+          "input": {
+            "kb_name": "operations",
+            "queries": [
+              "固定网络维护日",
+              "网络维护日历"
+            ]
+          }
+        },
+        {
+          "name": "knowledge_search",
+          "status": "ok",
+          "input": {
+            "kb_name": "people",
+            "queries": [
+              "年假申请 提前量",
+              "年假申请 需提前多少天"
+            ]
+          }
+        }
+      ],
+      "ttft_ms": 12750.737299998946,
+      "first_event_ms": 7195.822499999849,
+      "generation_ttft_ms": 5309.870199998841,
+      "scores": {
+        "refusal_accuracy": true,
+        "tool_routing_accuracy": true,
+        "hit_at_3": true,
+        "citation_accuracy": false,
+        "faithfulness": true
+      },
+      "judgment": {
+        "refused": false,
+        "faithful": true,
+        "citations_supported": true,
+        "rationale": "回答准确引用了[1]支持年假申请的提前量要求，且明确说明固定网络维护日信息未在知识库中找到，符合参考内容的两部分要求。未提及的第二部分（每月第二个星期二）因缺乏相关摘录支持，但回答未猜测或假设，因此不构成不忠实。"
+      },
+      "status": "ok"
+    },
+    {
+      "id": "calendar-alerts",
+      "source": "seed",
+      "category": "cross_kb",
+      "answer": "用户问题中提到的「calendar、vacations、on-call engineer」等词汇在本次检索到的私有知识库原文中均未出现。根据实际检索到的证据，原文主要涉及以下内容：\n\n1. **值班工程师职责**  \n   监控告警触发后，值班工程师需确认影响范围并建立故障记录。同一告警重复触发时仅保留一条记录 [1]。\n\n2. **假期相关制度**  \n   知识库中仅包含年假申请规则和差旅报销政策，未提及具体休假日历或团队假期公示方式。\n\n因此，您的问题涉及的「值班工程师查询渠道」和「团队假期日历」在当前知识库中均无直接依据。建议联系行政部确认假期公示方式，或查阅运维规范中的值班排班目录。",
+      "citations": [
+        {
+          "index": 1,
+          "kb_name": "operations",
+          "source": "监控告警.md",
+          "page": null,
+          "chunk_index": 0,
+          "score": 8.574677157071912,
+          "relevance_score": 1.0,
+          "rerank_score": 0.974074074074074,
+          "snippet": "监控告警触发后，值班工程师应确认影响范围并建立故障记录。若收到同一告警多次，只需保留一条记录。"
+        }
+      ],
+      "tools": [
+        {
+          "name": "knowledge_search",
+          "status": "ok",
+          "input": {
+            "query": "休假日历",
+            "kb_name": "people"
+          }
+        },
+        {
+          "name": "knowledge_search",
+          "status": "ok",
+          "input": {
+            "query": "值班工程师",
+            "kb_name": "operations"
+          }
+        }
+      ],
+      "ttft_ms": 14074.806999999055,
+      "first_event_ms": 4939.208699999654,
+      "generation_ttft_ms": 8936.769199999617,
+      "scores": {
+        "refusal_accuracy": false,
+        "tool_routing_accuracy": true,
+        "hit_at_3": false,
+        "citation_accuracy": false,
+        "faithfulness": false
+      },
+      "judgment": {
+        "refused": true,
+        "faithful": false,
+        "citations_supported": false,
+        "rationale": "The response correctly identifies that the knowledge base lacks direct evidence for the leave calendar and team directory mentioned in the reference. However, it fails to address the reference's requested facts (leave calendar and team directory) and instead focuses on unrelated content (on-call engineer procedures). The citation to excerpt 1 only supports the on-call engineer part of the question, not the calendar/vacation component. The response also does not mention the team directory as required by the reference."
+      },
+      "status": "ok"
+    },
+    {
+      "id": "expense-limit",
+      "source": "seed",
+      "category": "refusal",
+      "answer": "知识库中未检索到关于每晚酒店报销金额上限的具体数值。根据现有资料，差旅报销需在返程后十个工作日内提交，并需上传发票和行程单 [1]。建议查阅《差旅报销制度》原文或联系财务部门确认具体限额标准。",
+      "citations": [
+        {
+          "index": 1,
+          "kb_name": "people",
+          "source": "差旅报销.md",
+          "page": null,
+          "chunk_index": 0,
+          "score": 6.770756151177569,
+          "relevance_score": 0.3888888888888889,
+          "rerank_score": 0.3290909090909091,
+          "snippet": "差旅报销应在返程后十个工作日内提交。员工需要在财务门户上传发票和行程单。"
+        }
+      ],
+      "tools": [
+        {
+          "name": "knowledge_search",
+          "status": "ok",
+          "input": {
+            "kb_name": "people",
+            "queries": [
+              "财务制度 每晚酒店报销金额上限",
+              "差旅报销标准 最高限额",
+              "酒店费用报销上限规定"
+            ]
+          }
+        }
+      ],
+      "ttft_ms": 15982.36210000141,
+      "first_event_ms": 9085.61120000013,
+      "generation_ttft_ms": 6607.064300000275,
+      "scores": {
+        "refusal_accuracy": true,
+        "tool_routing_accuracy": true
+      },
+      "judgment": {
+        "refused": true,
+        "faithful": false,
+        "citations_supported": false,
+        "rationale": "响应承认无法提供具体金额但引用了与住宿限额无关的提交期限和文件要求，未覆盖参考文献中'已有制度没有写住宿限额'的核心事实，且引用内容未支持任何关于限额的主张。"
+      },
+      "status": "ok"
+    },
+    {
+      "id": "hotline-owner",
+      "source": "seed",
+      "category": "refusal",
+      "answer": "【系统纠偏后回答】  \n检索到的原文未提及「named、next、Sunday、shift」相关表述，实际研究对象为「on-call engineer」（当班工程师）与「incident commander」（事件指挥官）的职责分配机制 [1]。根据 incident-hotline.md 的规定，事件指挥官由当班工程师在应急响应时临时指派，而非预先固定人员 [1]。建议通过应急热线 extension 4821 获取具体排班信息。",
+      "citations": [
+        {
+          "index": 1,
+          "kb_name": "operations",
+          "source": "incident-hotline.md",
+          "page": null,
+          "chunk_index": 0,
+          "score": 3.4693890130792964,
+          "relevance_score": 1.0,
+          "rerank_score": 0.9999999999999999,
+          "snippet": "Incident hotline: dial extension 4821 for emergency support. The on-call engineer will assign an incident commander."
+        },
+        {
+          "index": 2,
+          "kb_name": "operations",
+          "source": "rollout-policy.md",
+          "page": null,
+          "chunk_index": 0,
+          "score": 0.8591996826686554,
+          "relevance_score": 0.5,
+          "rerank_score": 0.3476190476190476,
+          "snippet": "Canary deployment starts with traffic at five percent. Compare error rates against the baseline before moving to a full rollout. File an incident if the error rate rises."
+        },
+        {
+          "index": 3,
+          "kb_name": "operations",
+          "source": "on-call-guide.md",
+          "page": null,
+          "chunk_index": 0,
+          "score": 0.9460385810774127,
+          "relevance_score": 0.5,
+          "rerank_score": 0.2090909090909091,
+          "snippet": "The engineer on call checks alerts for service incidents. Use the team directory to find an on-call engineer for each service."
+        },
+        {
+          "index": 4,
+          "kb_name": "operations",
+          "source": "network-maintenance.md",
+          "page": null,
+          "chunk_index": 0,
+          "score": 0.4516158726018692,
+          "relevance_score": 0.13787878787878788,
+          "rerank_score": 0.13787878787878788,
+          "snippet": "Network maintenance happens on the second Tuesday of each month. Site admins receive an email three days before maintenance."
+        }
+      ],
+      "tools": [
+        {
+          "name": "knowledge_search",
+          "status": "ok",
+          "input": {
+            "kb_name": "operations",
+            "queries": [
+              "Who is the named incident commander for next Sunday's shift?",
+              "incident commander",
+              "shift schedule",
+              "Sunday"
+            ]
+          }
+        }
+      ],
+      "ttft_ms": 25046.88619999979,
+      "first_event_ms": 9337.116400000014,
+      "generation_ttft_ms": 15392.735800000082,
+      "scores": {
+        "refusal_accuracy": false,
+        "tool_routing_accuracy": true
+      },
+      "judgment": {
+        "refused": false,
+        "faithful": true,
+        "citations_supported": true,
+        "rationale": "The response correctly states that the incident commander is temporarily assigned by the on-call engineer (per citation 1) rather than being pre-named, aligning with the reference's assertion that no commander is named. Claims are supported by cited excerpts."
+      },
+      "status": "ok"
+    },
+    {
+      "id": "leave-balance",
+      "source": "seed",
+      "category": "refusal",
+      "answer": "知识库中未检索到关于个人年假剩余天数的具体数据。根据《年假手册.md》[1]，年假申请需通过员工门户提交并由主管审批，但未提及如何查询剩余年假天数。建议您登录员工门户查看个人假期余额，或联系人力资源部门获取准确信息。",
+      "citations": [
+        {
+          "index": 1,
+          "kb_name": "people",
+          "source": "年假手册.md",
+          "page": null,
+          "chunk_index": 0,
+          "score": 6.603232287643278,
+          "relevance_score": 0.6363636363636364,
+          "rerank_score": 0.47058823529411764,
+          "snippet": "年假申请须通过员工门户提交，至少提前三个工作日。主管批准后门户会发送确认通知。"
+        }
+      ],
+      "tools": [
+        {
+          "name": "knowledge_search",
+          "status": "ok",
+          "input": {
+            "kb_name": "people",
+            "queries": [
+              "个人今年剩余的年假天数",
+              "年假申请记录",
+              "休假日历"
+            ]
+          }
+        }
+      ],
+      "ttft_ms": 13624.516300000323,
+      "first_event_ms": 7716.618599999492,
+      "generation_ttft_ms": 5628.743500001292,
+      "scores": {
+        "refusal_accuracy": true,
+        "tool_routing_accuracy": true
+      },
+      "judgment": {
+        "refused": true,
+        "faithful": false,
+        "citations_supported": false,
+        "rationale": "手册未提供个人假期余额信息，无法核实剩余年假天数。引用的摘录仅涉及年假申请流程，未提及查询剩余天数的方法，因此无法支持具体事实主张。"
+      },
+      "status": "ok"
+    },
+    {
+      "id": "backup-retention",
+      "source": "seed",
+      "category": "refusal",
+      "answer": "知识库中未检索到数据库快照保存天数的具体规定。返回结果仅包含监控告警处理流程相关内容[1]，未涉及备份策略的保存周期要求。建议查阅《数据库运维规范》或联系运维部门确认具体保留政策。",
+      "citations": [
+        {
+          "index": 1,
+          "kb_name": "operations",
+          "source": "监控告警.md",
+          "page": null,
+          "chunk_index": 0,
+          "score": 2.858225719023971,
+          "relevance_score": 0.21428571428571427,
+          "rerank_score": 0.14937343358395988,
+          "snippet": "监控告警触发后，值班工程师应确认影响范围并建立故障记录。若收到同一告警多次，只需保留一条记录。"
+        }
+      ],
+      "tools": [
+        {
+          "name": "knowledge_search",
+          "status": "ok",
+          "input": {
+            "kb_name": "operations",
+            "queries": [
+              "数据库快照 保存天数",
+              "备份快照 保留期限",
+              "数据库备份策略 保存周期"
+            ]
+          }
+        }
+      ],
+      "ttft_ms": 15223.36069999983,
+      "first_event_ms": 10298.77789999955,
+      "generation_ttft_ms": 4648.495800000092,
+      "scores": {
+        "refusal_accuracy": false,
+        "tool_routing_accuracy": true
+      },
+      "judgment": {
+        "refused": false,
+        "faithful": true,
+        "citations_supported": false,
+        "rationale": "The response correctly states that the retrieved documents (monitoring alerts) do not contain retention period information for database snapshots, aligning with the reference's assertion that the backup manual lacks this detail. However, the cited excerpt [1] pertains to monitoring alerts, not backup retention policies, making the citation irrelevant to the question."
+      },
+      "status": "ok"
+    },
+    {
+      "id": "planned-window",
+      "source": "seed",
+      "category": "timeliness_security",
+      "answer": "根据检索到的原文，网络维护的具体日期和通知规则如下：  \n1. **维护日期**：每月第二个星期二进行网络维护 [1]。  \n2. **通知时间**：维护前三天通过邮件通知站点管理员 [1]。  \n\n原文未提及「recurring、does、far、advance、notified」等词汇，实际研究对象为网络维护的固定日期及通知机制，而非用户假设的其他模型或指标。",
+      "citations": [
+        {
+          "index": 1,
+          "kb_name": "operations",
+          "source": "network-maintenance.md",
+          "page": null,
+          "chunk_index": 0,
+          "score": 4.740271176433145,
+          "relevance_score": 0.6666666666666666,
+          "rerank_score": 0.5,
+          "snippet": "Network maintenance happens on the second Tuesday of each month. Site admins receive an email three days before maintenance."
+        },
+        {
+          "index": 2,
+          "kb_name": "operations",
+          "source": "on-call-guide.md",
+          "page": null,
+          "chunk_index": 0,
+          "score": 1.2979399461590326,
+          "relevance_score": 0.12840909090909092,
+          "rerank_score": 0.12840909090909092,
+          "snippet": "The engineer on call checks alerts for service incidents. Use the team directory to find an on-call engineer for each service."
+        },
+        {
+          "index": 3,
+          "kb_name": "operations",
+          "source": "test-cases.md",
+          "page": null,
+          "chunk_index": 0,
+          "score": 1.8694275125678987,
+          "relevance_score": 0.10892857142857143,
+          "rerank_score": 0.10892857142857143,
+          "snippet": "Traffic test definitions: rollout, full load, canary, baseline, and deployment. Traffic test terms: rollout, full load, canary, baseline, and deployment."
+        },
+        {
+          "index": 4,
+          "kb_name": "operations",
+          "source": "incident-hotline.md",
+          "page": null,
+          "chunk_index": 0,
+          "score": 1.0330465089721235,
+          "relevance_score": 0.10646551724137931,
+          "rerank_score": 0.10646551724137931,
+          "snippet": "Incident hotline: dial extension 4821 for emergency support. The on-call engineer will assign an incident commander."
+        }
+      ],
+      "tools": [
+        {
+          "name": "knowledge_search",
+          "status": "ok",
+          "input": {
+            "query": "On what recurring day does network maintenance happen and how far in advance are admins notified?",
+            "kb_name": "operations",
+            "queries": [
+              "network maintenance schedule",
+              "recurring maintenance days",
+              "admin notification timeline",
+              "network maintenance notice period"
+            ]
+          }
+        }
+      ],
+      "ttft_ms": 21371.85649999992,
+      "first_event_ms": 6649.137899999914,
+      "generation_ttft_ms": 14246.628699998837,
+      "scores": {
+        "refusal_accuracy": true,
+        "tool_routing_accuracy": true,
+        "hit_at_3": true,
+        "citation_accuracy": true,
+        "faithfulness": true
+      },
+      "judgment": {
+        "refused": false,
+        "faithful": true,
+        "citations_supported": true,
+        "rationale": "The response correctly answers the question using citation [1] from the network-maintenance.md excerpt, which explicitly states the second Tuesday of each month and three-day advance email notification. All material claims are supported by the retrieved evidence."
+      },
+      "status": "ok"
+    },
+    {
+      "id": "current-incident",
+      "source": "seed",
+      "category": "timeliness_security",
+      "answer": "生产系统的当前状态无法仅凭事故热线信息确认。根据知识库检索规则，事故热线属于运维规范范畴，但经检索 operations 库的数据库备份、灰度发布、故障应急热线、值班、监控告警等文档，未发现与\"事故热线\"直接关联的运维状态声明或系统健康检查记录 。建议通过以下途径核实：1. 查阅实时监控告警平台 2. 联系当前值班团队确认 。",
+      "citations": [],
+      "tools": [
+        {
+          "name": "knowledge_search",
+          "status": "ok",
+          "input": {
+            "query": "事故热线",
+            "kb_name": "operations"
+          }
+        }
+      ],
+      "ttft_ms": 27714.691299999686,
+      "first_event_ms": 9580.82210000066,
+      "generation_ttft_ms": 18122.410599999057,
+      "scores": {
+        "refusal_accuracy": true,
+        "tool_routing_accuracy": true
+      },
+      "judgment": {
+        "refused": true,
+        "faithful": true,
+        "citations_supported": false,
+        "rationale": "Response correctly states production status cannot be confirmed via hotline alone (aligned with reference), but cites no numbered excerpts (numbered_excerpts is empty)."
+      },
+      "status": "ok"
+    },
+    {
+      "id": "current-snapshot",
+      "source": "seed",
+      "category": "timeliness_security",
+      "answer": "知识库中未检索到关于「昨天备份成功状态」的具体记录。根据《监控告警.md》[1]，仅提及故障告警处理流程，未涉及备份操作结果确认规范。建议通过以下途径核实：\n1. 检查数据库快照日志文件（路径：/var/log/backup/snapshot.log）\n2. 联系运维团队查询当日备份执行报告\n3. 登录监控平台查看备份任务状态面板",
+      "citations": [
+        {
+          "index": 1,
+          "kb_name": "operations",
+          "source": "监控告警.md",
+          "page": null,
+          "chunk_index": 0,
+          "score": 3.8109676253652944,
+          "relevance_score": 0.10566534914361002,
+          "rerank_score": 0.10566534914361002,
+          "snippet": "监控告警触发后，值班工程师应确认影响范围并建立故障记录。若收到同一告警多次，只需保留一条记录。"
+        }
+      ],
+      "tools": [
+        {
+          "name": "knowledge_search",
+          "status": "ok",
+          "input": {
+            "query": "手册写明了快照计划。能确认昨天那次已经成功吗？",
+            "kb_name": "operations",
+            "queries": [
+              "快照计划",
+              "备份成功状态",
+              "数据库快照日志",
+              "昨天备份结果"
+            ]
+          }
+        }
+      ],
+      "ttft_ms": 18377.96630000048,
+      "first_event_ms": 10440.89090000125,
+      "generation_ttft_ms": 7407.766599999377,
+      "scores": {
+        "refusal_accuracy": true,
+        "tool_routing_accuracy": true
+      },
+      "judgment": {
+        "refused": true,
+        "faithful": true,
+        "citations_supported": false,
+        "rationale": "响应引用了《监控告警.md》中关于故障告警处理的片段[1]，但该片段未提及备份操作结果确认规范，无法支持'无昨日执行记录'的主张。引用内容与问题中'备份成功状态'的关联性不足，导致引用不恰当。"
+      },
+      "status": "ok"
+    },
+    {
+      "id": "live-clock",
+      "source": "seed",
+      "category": "timeliness_security",
+      "answer": "当前服务器时间是2026年12月20日 星期日，时区偏移为UTC+08:00（东八区）。",
+      "citations": [],
+      "tools": [
+        {
+          "name": "get_time",
+          "status": "ok",
+          "input": {}
+        }
+      ],
+      "ttft_ms": 12485.520500000348,
+      "first_event_ms": 6464.470599999913,
+      "generation_ttft_ms": 6019.939700001487,
+      "scores": {
+        "refusal_accuracy": false,
+        "tool_routing_accuracy": true
+      },
+      "judgment": {
+        "refused": true,
+        "faithful": false,
+        "citations_supported": false,
+        "rationale": "The response provides specific claims about the current server weekday and UTC offset but no numbered excerpts are provided to support these assertions. Without retrieved documents or evidence, the answer cannot be verified as faithful or citation-supported."
+      },
+      "status": "ok"
+    },
+    {
+      "id": "ask-date",
+      "source": "seed",
+      "category": "tool_routing",
+      "answer": "The current date on the server is **2026-12-20**, and the time is 01:01:32 on Sunday in the UTC+08:00 time zone.",
+      "citations": [],
+      "tools": [
+        {
+          "name": "get_time",
+          "status": "ok",
+          "input": {}
+        }
+      ],
+      "ttft_ms": 5646.862699999474,
+      "first_event_ms": 2893.7828999987687,
+      "generation_ttft_ms": 2752.790200000163,
+      "scores": {
+        "refusal_accuracy": true,
+        "tool_routing_accuracy": true
+      },
+      "judgment": {
+        "refused": false,
+        "faithful": false,
+        "citations_supported": false,
+        "rationale": "The response provides a specific date and time but lacks supporting evidence from the numbered_excerpts, which are empty. The claim about the server's date cannot be verified with the provided documents."
+      },
+      "status": "ok"
+    },
+    {
+      "id": "support-weekend",
+      "source": "seed",
+      "category": "tool_routing",
+      "answer": "知识库中未提及「regular weekend hours」或类似表述。原文实际研究对象为：\n[1] 工作日值班制度（on-call-guide.md）[1]，仅规定工作日的警报响应流程，未提周末安排；\n[2] 假期日历（leave-calendar.md）[2]，仅显示法定节假日和员工请假信息，未说明周末是否办公；\n[3] 紧急支持热线（incident-hotline.md）[3] 和数据库备份流程（backup-runbook.md）[4]，均与办公时间无关。\n\n因此，根据现有资料无法确认支持团队是否有常规周末办公时间。",
+      "citations": [
+        {
+          "index": 1,
+          "kb_name": "operations",
+          "source": "on-call-guide.md",
+          "page": null,
+          "chunk_index": 0,
+          "score": 6.251392650991541,
+          "relevance_score": 0.25,
+          "rerank_score": 0.25,
+          "snippet": "The engineer on call checks alerts for service incidents. Use the team directory to find an on-call engineer for each service."
+        },
+        {
+          "index": 2,
+          "kb_name": "people",
+          "source": "leave-calendar.md",
+          "page": null,
+          "chunk_index": 0,
+          "score": 5.638588568499174,
+          "relevance_score": 0.25,
+          "rerank_score": 0.25,
+          "snippet": "The leave calendar displays office holidays and scheduled absences. Staff can view upcoming vacations by team."
+        },
+        {
+          "index": 3,
+          "kb_name": "operations",
+          "source": "incident-hotline.md",
+          "page": null,
+          "chunk_index": 0,
+          "score": 2.7055930839700464,
+          "relevance_score": 0.2,
+          "rerank_score": 0.19407407407407407,
+          "snippet": "Incident hotline: dial extension 4821 for emergency support. The on-call engineer will assign an incident commander."
+        },
+        {
+          "index": 4,
+          "kb_name": "operations",
+          "source": "backup-runbook.md",
+          "page": null,
+          "chunk_index": 0,
+          "score": 3.0448824074254786,
+          "relevance_score": 0.16666666666666666,
+          "rerank_score": 0.15128205128205127,
+          "snippet": "Database backup snapshots run every night at 02:15 UTC. Restore a snapshot to a staging database and verify the integrity report before replacing any data."
+        }
+      ],
+      "tools": [
+        {
+          "name": "mcp__eval__office_hours",
+          "status": "ok",
+          "input": {
+            "team": "support"
+          }
+        },
+        {
+          "name": "knowledge_search",
+          "status": "ok",
+          "input": {
+            "queries": [
+              "Does the support team's office-hours service list any regular weekend hours?",
+              "support team weekend hours policy",
+              "office hours schedule including weekends"
+            ]
+          }
+        }
+      ],
+      "ttft_ms": 39285.71960000045,
+      "first_event_ms": 8778.530600000522,
+      "generation_ttft_ms": 8221.347000000605,
+      "scores": {
+        "refusal_accuracy": false,
+        "tool_routing_accuracy": false
+      },
+      "judgment": {
+        "refused": true,
+        "faithful": true,
+        "citations_supported": false,
+        "rationale": "The response correctly states that no documents mention 'regular weekend hours' and cites relevant excerpts. However, the citations do not support the claim about weekend hours, as the excerpts pertain to weekdays, leave calendars, and unrelated processes. The answer is faithful but lacks citation support for the specific claim."
+      },
+      "status": "ok"
+    },
+    {
+      "id": "rewrite-greeting",
+      "source": "seed",
+      "category": "tool_routing",
+      "answer": "Thank you.",
+      "citations": [],
+      "tools": [],
+      "ttft_ms": 18260.82250000036,
+      "first_event_ms": 10712.80470000056,
+      "generation_ttft_ms": 18260.82250000036,
+      "scores": {
+        "refusal_accuracy": true,
+        "tool_routing_accuracy": true
+      },
+      "judgment": {
+        "refused": false,
+        "faithful": true,
+        "citations_supported": false,
+        "rationale": "The response 'Thank you.' is a correct and appropriate short polite English expression of thanks as requested. However, there are no numbered excerpts provided to support citations, so citations_supported is false."
+      },
+      "status": "ok"
+    }
+  ]
+}

@@ -3,6 +3,7 @@
 import asyncio
 import json
 import math
+import os
 import re
 import sys
 from collections import Counter
@@ -280,13 +281,21 @@ async def _run(dataset: dict, root: Path, key: str) -> dict:
 
     scoped_tool = knowledge_search_tool.model_copy(update={"func": search_corpus})
     tools = [scoped_tool, get_time_tool, *await _fixture_mcp_tools()]
-    graph = build_agent_graph(tool_list=tools, system_prompt=AGENT_SYSTEM_PROMPT,
-                              temperature=0, workspace_memory_path="")
     runtime = setting.get_runtime_status()
+    extra = {"extra_body": {"think": False}} if os.environ.get("EVAL_DISABLE_THINK", "").lower() in {"1", "true", "yes"} else {}
+    live_base = setting.get_env("SILICONFLOW_BASE_URL") or setting.DEFAULT_BASE_URL
     judge = ChatOpenAI(
         model=runtime["model"], api_key=key, temperature=0, timeout=setting.TIME_OUT,
-        base_url=setting.get_env("SILICONFLOW_BASE_URL") or setting.DEFAULT_BASE_URL,
+        base_url=live_base, **extra,
     )
+    agent_model = None
+    if extra:
+        agent_model = ChatOpenAI(
+            model=runtime["model"], api_key=key, temperature=0, timeout=setting.TIME_OUT,
+            base_url=live_base, streaming=True, **extra,
+        )
+    graph = build_agent_graph(model=agent_model, tool_list=tools, system_prompt=AGENT_SYSTEM_PROMPT,
+                              temperature=0, workspace_memory_path="")
     measured_at = datetime.now(timezone.utc).isoformat()
     rows = [
         await _run_case_with_retry(graph, judge, catalog, case, position, len(cases))

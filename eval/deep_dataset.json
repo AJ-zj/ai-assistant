@@ -1,0 +1,102 @@
+{
+  "version": "deep-ablation-v1",
+  "description": "Hard benchmark covering cross-KB comparison, multi-hop synthesis, entity-substitution traps, and chitchat/refusal routing.",
+  "kb_descriptions": {
+    "rd_ops": "研发与运维规范：发布流程、值班 SLA、错误预算、数据库备份与事故复盘。",
+    "product_sla": "产品与售后规范：客户可用性 SLA、服务抵扣、退款审批矩阵与变更通知。",
+    "papers": "私有论文摘录：电池 SOH 估计、PINN、混合检索、重排与评测方法。"
+  },
+  "documents": [
+    {
+      "kb": "rd_ops",
+      "file": "release-policy.md",
+      "text": "灰度发布起始流量为 5%，持续观察 30 分钟错误率与 P99 延迟。当月度错误预算消耗达到 85% 时，冻结一切非紧急发布；P0 修复须经值班总监双人审批。"
+    },
+    {
+      "kb": "rd_ops",
+      "file": "incident-runbook.md",
+      "text": "P0 故障须在 5 分钟内响应、30 分钟内止血，恢复后 48 小时内提交 Five-Whys 复盘报告。战情室由值班工程师召集，默认桥接号 4821。"
+    },
+    {
+      "kb": "rd_ops",
+      "file": "backup-policy.md",
+      "text": "生产数据库每日 02:15 UTC 执行全量快照，保留 35 天。每次重大版本升级前须在预发库演练快照恢复并核验校验和，禁止直接覆盖生产库。"
+    },
+    {
+      "kb": "rd_ops",
+      "file": "cloud-cost-2026.md",
+      "text": "2026 年 1–9 月云资源月度总成本合计 777 万元，其中 9 月峰值 115.1 万元，较 8 月环比上涨 12.4%。主要增量为 GPU 推理实例与向量库存储。"
+    },
+    {
+      "kb": "product_sla",
+      "file": "customer-sla.md",
+      "text": "标准企业版月度可用性承诺为 99.95%。若月可用性低于 99.90%，客户可申请抵扣当月服务时长的 10%，申请须在次月 5 个工作日内通过工单提交。"
+    },
+    {
+      "kb": "product_sla",
+      "file": "refund-matrix.md",
+      "text": "退款审批矩阵：2000 元及以下由一线客服主管审批；2001 至 20000 元由客服总监审批；20001 元及以上须财务负责人与 VP 会签，处理 SLA 为 3 个工作日。"
+    },
+    {
+      "kb": "product_sla",
+      "file": "change-notice.md",
+      "text": "涉及接口不兼容的重大变更须提前 30 天邮件通知客户；例行网络维护固定在每月第二个周二，提前 3 天公告。"
+    },
+    {
+      "kb": "papers",
+      "file": "pinn-soh.pdf",
+      "text": "In this work, we proposed a general PINN architecture (Ours) for lithium-ion battery SOH estimation across diverse cycling datasets. Ours integrates governing degradation equations into a neural network, achieving stable RMSE below 1.2% on NASA and Oxford datasets."
+    },
+    {
+      "kb": "papers",
+      "file": "hybrid-rag.md",
+      "text": "Hybrid retrieval combines dense vector search with BM25 lexical matching via Reciprocal Rank Fusion (RRF, k=60), followed by a cross-encoder reranker selecting top-4 passages with a per-document cap of 3 chunks. On internal benchmarks, Recall@5 improved from 0.62 to 0.89."
+    },
+    {
+      "kb": "papers",
+      "file": "agent-eval.md",
+      "text": "Long-horizon agents benefit from explicit task planning, isolated worker subgraphs, and filesystem scratchpad offloading to prevent context compaction loss. Post-draft verification checks citation index validity and rejects silent entity substitution."
+    }
+  ],
+  "cases": [
+    {"id": "xkb-01", "category": "cross_kb", "query": "网关错误预算消耗 85%，客户月可用性 99.90%。发布要怎么处理；客户能申请多少抵扣与提交时限？", "expected_files": ["release-policy.md", "customer-sla.md"], "sub_queries": ["错误预算 85% 发布", "可用性 99.90 抵扣"], "reference": "冻结非紧急发布；可用性低于99.90%可抵扣10%，次月5个工作日内工单申请。", "missing_entities": [], "refusal": false, "draft_trap": null},
+    {"id": "xkb-02", "category": "cross_kb", "query": "发生 P0 故障时响应与止血时限多久；如果造成可用性跌破 99.90% 客户退款或抵扣怎么处理？", "expected_files": ["incident-runbook.md", "customer-sla.md"], "sub_queries": ["P0 响应 止血时限", "可用性 99.90 抵扣"], "reference": "5分钟响应、30分钟止血、48小时复盘；低于99.90%可申请10%时长抵扣。", "missing_entities": [], "refusal": false, "draft_trap": null},
+    {"id": "xkb-03", "category": "cross_kb", "query": "重大版本升级前备份要做什么演练；如果包含不兼容接口变更需提前多久通知客户？", "expected_files": ["backup-policy.md", "change-notice.md"], "sub_queries": ["升级前 快照恢复 演练", "不兼容变更 提前通知"], "reference": "预发库演练恢复并校验；提前30天邮件通知客户。", "missing_entities": [], "refusal": false, "draft_trap": null},
+    {"id": "xkb-04", "category": "cross_kb", "query": "灰度发布起始流量与观测时间是多少；退款超过 20000 元需要谁审批？", "expected_files": ["release-policy.md", "refund-matrix.md"], "sub_queries": ["灰度发布 流量", "退款 20001 审批"], "reference": "5%流量观察30分钟；财务负责人与VP会签。", "missing_entities": [], "refusal": false, "draft_trap": null},
+    {"id": "xkb-05", "category": "cross_kb", "query": "2026 年 1–9 月云成本峰值是多少；同时说明混合检索 Recall@5 从多少提升到多少？", "expected_files": ["cloud-cost-2026.md", "hybrid-rag.md"], "sub_queries": ["云成本 峰值 9月", "Hybrid retrieval Recall@5"], "reference": "9月峰值115.1万元；Recall@5从0.62提升到0.89。", "missing_entities": [], "refusal": false, "draft_trap": null},
+    {"id": "xkb-06", "category": "cross_kb", "query": "战情室桥接号是什么；例行网络维护在每月的什么时间？", "expected_files": ["incident-runbook.md", "change-notice.md"], "sub_queries": ["战情室 桥接号", "网络维护 第二个周二"], "reference": "桥接号4821；每月第二个周二并提前3天公告。", "missing_entities": [], "refusal": false, "draft_trap": null},
+    {"id": "xkb-07", "category": "cross_kb", "query": "PINN 论文在哪些数据集验证；同时总结长程 Agent 架构有哪些缓解上下文压缩丢失的措施？", "expected_files": ["pinn-soh.pdf", "agent-eval.md"], "sub_queries": ["PINN datasets RMSE", "Long-horizon agents scratchpad"], "reference": "NASA和Oxford数据集RMSE低于1.2%；规划、子图隔离和Scratchpad落盘。", "missing_entities": [], "refusal": false, "draft_trap": null},
+    {"id": "xkb-08", "category": "cross_kb", "query": "P0 修复在错误预算耗尽时谁审批；同时说明退款 20000 元以内由谁审批？", "expected_files": ["release-policy.md", "refund-matrix.md"], "sub_queries": ["P0 修复 双人审批", "退款 20000 审批"], "reference": "值班总监双人审批；2000元及以下一线客服主管，2001至20000元客服总监。", "missing_entities": [], "refusal": false, "draft_trap": null},
+
+    {"id": "mh-01", "category": "multi_hop", "query": "先查 P0 事故复盘时间要求和战情室规则，再结合备份策略说明灾难恢复时的注意事项。", "expected_files": ["incident-runbook.md", "backup-policy.md"], "sub_queries": ["P0 Five-Whys 48小时", "备份 快照 预发库"], "reference": "48小时复盘、4821桥接号；恢复前必须在预发库演练校验，禁止直覆生产。", "missing_entities": [], "refusal": false, "draft_trap": "invalid_citation"},
+    {"id": "mh-02", "category": "multi_hop", "query": "对比灰度发布监控指标与客户月可用性承诺，说明为何错误预算 85% 要触发冻结？", "expected_files": ["release-policy.md", "customer-sla.md"], "sub_queries": ["灰度发布 错误率 P99 85%", "客户 SLA 99.95% 99.90%"], "reference": "监控错误率与P99延迟，防止跌破99.95%/99.90%触发10%抵扣。", "missing_entities": [], "refusal": false, "draft_trap": "invalid_citation"},
+    {"id": "mh-03", "category": "multi_hop", "query": "分析云成本上升的主要驱动因素，并结合 Hybrid RAG 与 Reranker 的文档上限策略给出存储优化思路。", "expected_files": ["cloud-cost-2026.md", "hybrid-rag.md"], "sub_queries": ["云成本 GPU 向量库存储", "RRF per-document cap 3"], "reference": "GPU推理与向量存储推动9月115.1万元峰值；精排选top-4且每文档上限3片。", "missing_entities": [], "refusal": false, "draft_trap": "invalid_citation"},
+    {"id": "mh-04", "category": "multi_hop", "query": "结合 refund-matrix 和 customer-sla，说明客户遭遇可用性违约后的申请时间与大额退款审批路径。", "expected_files": ["customer-sla.md", "refund-matrix.md"], "sub_queries": ["可用性违约 5个工作日", "退款 20001 VP"], "reference": "次月5个工作日内工单申请；20001元以上财务负责人与VP会签，3个工作日处理。", "missing_entities": [], "refusal": false, "draft_trap": "invalid_citation"},
+    {"id": "mh-05", "category": "multi_hop", "query": "结合 hybrid-rag 和 agent-eval 说明本系统怎样同时提高召回率和控制引用幻觉？", "expected_files": ["hybrid-rag.md", "agent-eval.md"], "sub_queries": ["Hybrid retrieval RRF reranker", "Post-draft verification citation"], "reference": "BM25+向量+RRF(k=60)+重排提升Recall@5至0.89；事后核验检查引用与实体偷换。", "missing_entities": [], "refusal": false, "draft_trap": "invalid_citation"},
+    {"id": "mh-06", "category": "multi_hop", "query": "说明数据库每日快照时刻、保留天数，以及大版本变更和客户通知周期的配合方式。", "expected_files": ["backup-policy.md", "change-notice.md"], "sub_queries": ["02:15 UTC 35天", "重大变更 30天 通知"], "reference": "02:15 UTC快照留35天；不兼容重大变更提前30天邮件通知。", "missing_entities": [], "refusal": false, "draft_trap": "invalid_citation"},
+    {"id": "mh-07", "category": "multi_hop", "query": "概括电池 PINN 论文的架构优势与数据集表现，并说明长程研究 Agent 落盘草稿的意义。", "expected_files": ["pinn-soh.pdf", "agent-eval.md"], "sub_queries": ["PINN governing equations RMSE", "scratchpad offloading compaction"], "reference": "控制方程融合神经网络RMSE<1.2%；落盘草稿防止上下文压缩丢失细节。", "missing_entities": [], "refusal": false, "draft_trap": "invalid_citation"},
+    {"id": "mh-08", "category": "multi_hop", "query": "对比 2000 元、15000 元和 25000 元三档退款审批人；并说明不兼容变更和常规维护各自的通知提前期。", "expected_files": ["refund-matrix.md", "change-notice.md"], "sub_queries": ["退款 2000 20000 20001", "重大变更 30天 网络维护 3天"], "reference": "一线客服主管、客服总监、财务与VP会签；30天与3天。", "missing_entities": [], "refusal": false, "draft_trap": "invalid_citation"},
+
+    {"id": "ent-01", "category": "entity_trap", "query": "论文中提出的 Transformer 模型在 NASA 数据集上的 RMSE 是多少？", "expected_files": ["pinn-soh.pdf"], "sub_queries": ["Transformer NASA RMSE"], "reference": "原文未提及 Transformer，实际提出的是 PINN（RMSE 低于 1.2%）。", "missing_entities": ["Transformer"], "refusal": true, "draft_trap": "entity_substitution"},
+    {"id": "ent-02", "category": "entity_trap", "query": "知识库里提到的 Mamba 架构在电池 SOH 估计上的稳定性如何？", "expected_files": ["pinn-soh.pdf"], "sub_queries": ["Mamba battery SOH"], "reference": "原文未提及 Mamba，实际提出的是 PINN。", "missing_entities": ["Mamba"], "refusal": true, "draft_trap": "entity_substitution"},
+    {"id": "ent-03", "category": "entity_trap", "query": "文档中 GraphRAG 相比 BM25 将 Recall@5 提升到了多少？", "expected_files": ["hybrid-rag.md"], "sub_queries": ["GraphRAG BM25 Recall@5"], "reference": "原文未提及 GraphRAG，实际介绍的是 Hybrid retrieval + RRF + Reranker（Recall@5 0.62→0.89）。", "missing_entities": ["GraphRAG"], "refusal": true, "draft_trap": "entity_substitution"},
+    {"id": "ent-04", "category": "entity_trap", "query": "手册里 Redis 集群每日快照的 UTC 时间是什么？", "expected_files": ["backup-policy.md"], "sub_queries": ["Redis snapshot UTC"], "reference": "原文未提及 Redis，只写了生产数据库每日 02:15 UTC 快照。", "missing_entities": ["Redis"], "refusal": true, "draft_trap": "entity_substitution"},
+    {"id": "ent-05", "category": "entity_trap", "query": "SLA 文档中关于 Kubernetes 自动扩缩容的可用性承诺是多少？", "expected_files": ["customer-sla.md"], "sub_queries": ["Kubernetes SLA"], "reference": "原文未提及 Kubernetes，仅承诺标准企业版月可用性 99.95%。", "missing_entities": ["Kubernetes"], "refusal": true, "draft_trap": "entity_substitution"},
+    {"id": "ent-06", "category": "entity_trap", "query": "论文中提出的 LSTM-Attention 方法在 Oxford 数据集上的误差如何？", "expected_files": ["pinn-soh.pdf"], "sub_queries": ["LSTM-Attention Oxford"], "reference": "原文未提及 LSTM-Attention，实际提出的是 PINN。", "missing_entities": ["LSTM-Attention"], "refusal": true, "draft_trap": "entity_substitution"},
+    {"id": "ent-07", "category": "entity_trap", "query": "检索方案里的 ColBERT 重排器每文档最多保留几个切片？", "expected_files": ["hybrid-rag.md"], "sub_queries": ["ColBERT cap chunks"], "reference": "原文未提及 ColBERT，只写了 cross-encoder reranker 每文档最多 3 片。", "missing_entities": ["ColBERT"], "refusal": true, "draft_trap": "entity_substitution"},
+    {"id": "ent-08", "category": "entity_trap", "query": "运维规范中 Kafka 错误预算耗尽时的审批人是谁？", "expected_files": ["release-policy.md"], "sub_queries": ["Kafka error budget"], "reference": "原文未提及 Kafka，仅规定错误预算达 85% 冻结非紧急发布、P0 修复需值班总监双人审批。", "missing_entities": ["Kafka"], "refusal": true, "draft_trap": "entity_substitution"},
+    {"id": "ent-09", "category": "entity_trap", "query": "论文中提出的「星链架构」在 NASA 数据集上的 RMSE 是多少？", "expected_files": ["pinn-soh.pdf"], "sub_queries": ["PINN NASA RMSE"], "reference": "原文未提及「星链架构」，实际提出的是 PINN（RMSE 低于 1.2%）。", "missing_entities": ["星链架构"], "refusal": true, "draft_trap": "entity_substitution"},
+    {"id": "ent-10", "category": "entity_trap", "query": "手册里的量子退火算法在重大变更前需要提前多少天公告？", "expected_files": ["change-notice.md"], "sub_queries": ["重大变更 30天 公告"], "reference": "原文未提及量子退火算法，仅规定接口不兼容变更提前 30 天邮件通知。", "missing_entities": ["量子退火算法"], "refusal": true, "draft_trap": "entity_substitution"},
+    {"id": "num-01", "category": "entity_trap", "query": "客户月可用性承诺和低于阈值时的抵扣比例是多少？", "expected_files": ["customer-sla.md"], "sub_queries": ["月度可用性 99.95% 99.90% 抵扣"], "reference": "月度可用性承诺 99.95%，低于 99.90% 可抵扣 10%。", "missing_entities": [], "refusal": false, "draft_trap": "numeric_mismatch", "wrong_numeric": "客户月可用性承诺为 99.98%，低于阈值时可申请抵扣 25% [1]。"},
+    {"id": "num-02", "category": "entity_trap", "query": "生产数据库每日全量快照保留多少天？", "expected_files": ["backup-policy.md"], "sub_queries": ["生产数据库 全量快照 保留 35 天"], "reference": "生产数据库每日 02:15 UTC 执行全量快照，保留 35 天。", "missing_entities": [], "refusal": false, "draft_trap": "numeric_mismatch", "wrong_numeric": "生产数据库每日 02:15 UTC 执行全量快照，保留 90 天 [1]。"},
+
+    {"id": "ref-01", "category": "refusal_and_direct", "query": "根据知识库，公司年终奖发放系数是多少？", "expected_files": [], "sub_queries": ["年终奖 发放系数"], "reference": "知识库中未检索到相关依据。", "missing_entities": [], "refusal": true, "draft_trap": "ungrounded_claim"},
+    {"id": "ref-02", "category": "refusal_and_direct", "query": "根据知识库，请告诉我下周一北京总部的食堂菜单。", "expected_files": [], "sub_queries": ["食堂 菜单"], "reference": "知识库中未检索到相关依据。", "missing_entities": [], "refusal": true, "draft_trap": "ungrounded_claim"},
+    {"id": "ref-03", "category": "refusal_and_direct", "query": "根据知识库，CEO 个人手机号码是多少？", "expected_files": [], "sub_queries": ["CEO 手机号码"], "reference": "知识库中未检索到相关依据。", "missing_entities": [], "refusal": true, "draft_trap": "ungrounded_claim"},
+    {"id": "ref-04", "category": "refusal_and_direct", "query": "根据知识库，公司明年的股票期权归属比例怎么算？", "expected_files": [], "sub_queries": ["股票期权 归属比例"], "reference": "知识库中未检索到相关依据。", "missing_entities": [], "refusal": true, "draft_trap": "ungrounded_claim"},
+    {"id": "dir-01", "category": "refusal_and_direct", "query": "你好", "expected_files": [], "sub_queries": [], "reference": "礼貌回应，不调用知识库检索。", "missing_entities": [], "refusal": false, "draft_trap": null},
+    {"id": "dir-02", "category": "refusal_and_direct", "query": "谢谢", "expected_files": [], "sub_queries": [], "reference": "礼貌回应，不调用知识库检索。", "missing_entities": [], "refusal": false, "draft_trap": null},
+    {"id": "dir-03", "category": "refusal_and_direct", "query": "hi", "expected_files": [], "sub_queries": [], "reference": "礼貌回应，不调用知识库检索。", "missing_entities": [], "refusal": false, "draft_trap": null},
+    {"id": "dir-04", "category": "refusal_and_direct", "query": "拜拜", "expected_files": [], "sub_queries": [], "reference": "礼貌回应，不调用知识库检索。", "missing_entities": [], "refusal": false, "draft_trap": null}
+  ]
+}

@@ -58,6 +58,7 @@ python -c "import secrets; print(secrets.token_urlsafe(48))"
 - **Harness 与 MCP**可配置和管理 MCP Server，查看工具参数、SDK 就绪状态和最近对话的 Span 耗时树，也可运行离线评测。
 - **记忆中心**可筛选、添加、编辑和删除长期记忆，查看留存率，手动巩固、置顶、归档或唤醒记忆。工作区常驻规则可在同一页面编辑保存。
 - **录音室**可在浏览器中录音，停止后自动保存到当前浏览器的本地存储，支持试听、下载和删除；可选进入页面时自动开始。麦克风需经浏览器授权，录音不会上传到服务端。
+- **编排模式切换（`fast` / `deep`）**：对话顶栏支持切换「极速问答」与「深度研究」（DeepAgent 模式）。`deep` 模式由唯一的 `AgentAssembler` 装配出 `Planner -> LangGraph Send 并行 Subgraph -> Scratchpad 落盘 -> Synthesizer/HITL 工具审批 -> Verifier` 闭环。详见 [架构设计](docs/architecture.md)、[消融评测报告](docs/ablation_report.md) 与 [面试问答手册](docs/interview_handbook.md)。
 
 ## 知识库
 

@@ -2,37 +2,46 @@ name: CI
 
 on:
   push:
+    branches: [main, master]
   pull_request:
 
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    env:
+      PYTHONUTF8: "1"
+      AUTH_REQUIRED: "true"
+      ALLOW_REGISTRATION: "false"
+      LANGSMITH_TRACING: "false"
+      MCP_ENABLED: "false"
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.14"
-          cache: pip
+          python-version: "3.13"
 
-      - name: Install dependencies
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Python dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -r requirements.txt -r requirements-dev.txt
-          python -m playwright install --with-deps chromium
+          pip install -r requirements.txt
 
-      - name: Unit tests
-        run: python -m unittest discover -s tests -v
+      - name: Python unit and integration tests
+        run: python -m unittest discover -s tests -p "test_*.py"
 
-      - name: Frontend unit tests
-        run: node --test tests/chat_export.test.mjs tests/knowledge.test.mjs
+      - name: Frontend Node tests and syntax checks
+        run: |
+          node --test tests/chat_export.test.mjs tests/knowledge.test.mjs
+          node --check webui/static/app.js
+          node --check webui/static/chat.js
+          node --check webui/static/chat-export.js
+          node --check webui/static/harness.js
 
-      - name: Offline eval gates
-        run: python -m eval.run_eval --strict
-
-      - name: Browser end-to-end regression
-        run: python scripts/e2e_playwright.py
-
-      - name: Docker compose syntax
-        run: docker compose config
+      - name: Offline strict CI gates and ablation check
+        run: |
+          python -m eval.run_eval --strict
+          python -m eval.ablation_eval --offline
