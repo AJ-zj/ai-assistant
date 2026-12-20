@@ -90,12 +90,14 @@ def knowledge_func(
 web_search_tool = StructuredTool.from_function(
     func=web_search_func, name="web_search", description="联网搜索实时信息和可引用的网页证据",
     args_schema=WebSearchInput, response_format="content_and_artifact",
+    metadata={"risk": "low", "read_only": True, "approval_policy": "auto"},
     handle_tool_error=True, handle_validation_error=True,
 )
 code_interpreter_tool = StructuredTool.from_function(
     func=code_func, name="code_interpreter",
     description="用 Python 做内存数据分析或生成图表。可用 math、statistics、NumPy、Pandas、Matplotlib 和 PIL",
     args_schema=CodeInterpreterInput, response_format="content_and_artifact",
+    metadata={"risk": "high", "read_only": False, "approval_policy": "auto"},
     handle_tool_error=True, handle_validation_error=True,
 )
 knowledge_search_tool = StructuredTool.from_function(
@@ -107,6 +109,7 @@ knowledge_search_tool = StructuredTool.from_function(
         "忠实翻译的英文关键词（禁止补全原问未提及的术语）；跨库或不确定具体库时传 kb_name=null"
     ),
     args_schema=KnowledgeSearchInput, response_format="content_and_artifact",
+    metadata={"risk": "low", "read_only": True, "approval_policy": "auto"},
     handle_tool_error=True, handle_validation_error=True,
 )
 get_time_tool = StructuredTool.from_function(
@@ -116,6 +119,7 @@ get_time_tool = StructuredTool.from_function(
         "企业内部制度问题（此类问题必须先调用 knowledge_search 检索）"
     ),
     args_schema=GetTimeInput,
+    metadata={"risk": "low", "read_only": True, "approval_policy": "auto"},
 )
 
 tools = [web_search_tool, web_fetch_tool, code_interpreter_tool, knowledge_search_tool, get_time_tool]

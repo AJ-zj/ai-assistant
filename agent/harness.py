@@ -11,6 +11,7 @@ from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langgraph.types import interrupt
 
 from agent.context_manager import DEFAULT_CONTEXT_BUDGET, estimate_tokens
+from agent.contracts import DEFAULT_BUILTIN_RISKS, ToolSpec
 from agent.telemetry import merge_usage
 from config import setting
 from db_server import base
@@ -18,13 +19,7 @@ from db_server.ownership import owner_file
 
 
 ApprovalMode = Literal["auto", "ask_sensitive", "ask_all"]
-BUILTIN_RISKS = {
-    "get_time": "low",
-    "knowledge_search": "low",
-    "web_search": "low",
-    "web_fetch": "low",
-    "code_interpreter": "high",
-}
+BUILTIN_RISKS = DEFAULT_BUILTIN_RISKS
 MAX_CONSECUTIVE_CALLS = 2
 _active_sessions: set[str] = set()
 _lock = Lock()
@@ -119,12 +114,7 @@ def add_model_usage(telemetry: dict, reply, estimated_input: int) -> dict:
 
 
 def tool_policy(tool) -> dict:
-    metadata = tool.metadata or {}
-    return {
-        "risk": BUILTIN_RISKS.get(tool.name, metadata.get("risk", "medium")),
-        "approval_policy": metadata.get("approval_policy", "auto"),
-        "approval_identity": metadata.get("approval_identity"),
-    }
+    return ToolSpec.from_tool(tool).to_policy_dict()
 
 
 def needs_approval(mode: ApprovalMode, policy: dict) -> bool:
