@@ -89,11 +89,24 @@ def cap_per_document(
     return selected
 
 
+def _offline_stem(word: str) -> str:
+    """Lightweight English plural/suffix stemmer matching vector_store._stem for offline rerank."""
+    if len(word) <= 3 or not word.isascii() or not word.isalpha():
+        return word
+    if word.endswith("ies") and len(word) > 4:
+        return word[:-3] + "y"
+    if word.endswith("es") and len(word) > 4 and word[-3] in "sxzho":
+        return word[:-2]
+    if word.endswith("s") and not word.endswith("ss"):
+        return word[:-1]
+    return word
+
+
 def _features(text: str) -> tuple[str, dict[str, int]]:
     tokens = []
     positions = {}
     for i, group in enumerate(_CJK_RUN.split(unicodedata.normalize("NFKC", text).casefold())):
-        words = list(group) if i % 2 else _WORD.findall(group)
+        words = list(group) if i % 2 else [_offline_stem(w) for w in _WORD.findall(group)]
         for index, word in enumerate(words):
             position = len(tokens)
             positions.setdefault(word, position)

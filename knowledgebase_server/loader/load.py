@@ -26,7 +26,7 @@ _OCR_MAX_PIXELS = 16 * 1024 * 1024
 _OCR_PROMPT = "请完整识别并按阅读顺序转录这页文档中的所有文字、表格与关键数字。"
 _INVALID_PATH_CHARACTERS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 _RESERVED_NAMES = re.compile(
-    r"(?i)^(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])$"
+    r"(?i)^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[1-9¹²³]|LPT[1-9¹²³])$"
 )
 _BOUNDARIES = tuple(re.compile(pattern) for pattern in (
     r"\n[ \t]*\n+",
@@ -119,14 +119,41 @@ def _sentences(text: str) -> list[str]:
 
 
 def _hard_split(text: str, limit: int) -> list[str]:
-    """Split a single over-long sentence on a token boundary without dropping text."""
+    """Split a single over-long sentence on a token boundary without breaking UTF-8 characters."""
     if count_tokens(text) <= limit:
         return [text]
     encoder = _encoder()
     if encoder is None:
         return [text[index:index + limit * 4] for index in range(0, len(text), limit * 4)]
     tokens = encoder.encode(text)
-    return [encoder.decode(tokens[start:start + limit]) for start in range(0, len(tokens), limit)]
+    pieces: list[str] = []
+    start = 0
+    total = len(tokens)
+    while start < total:
+        end = min(total, start + limit)
+        raw = b""
+        while end > start:
+            candidate = encoder.decode_tokens_bytes(tokens[start:end])
+            raw = b"".join(candidate)
+            try:
+                decoded = raw.decode("utf-8")
+                break
+            except UnicodeDecodeError:
+                if end == total:
+                    decoded = raw.decode("utf-8", errors="ignore")
+                    break
+                # Extend forward up to 3 tokens first to complete a multi-byte character; if still broken, shrink.
+                if end < total and end - start < limit + 3:
+                    end += 1
+                    continue
+                end -= 1
+        else:
+            # Fallback to character-based chunking when a single token slice cannot align cleanly.
+            return [text[index:index + max(1, limit * 2)] for index in range(0, len(text), max(1, limit * 2))]
+        if decoded:
+            pieces.append(decoded)
+        start = end
+    return pieces or [text]
 
 
 
@@ -137,7 +164,7 @@ def validate_path_component(name: str) -> str:
         or name in {".", ".."}
         or name[-1] in ". "
         or _INVALID_PATH_CHARACTERS.search(name)
-        or _RESERVED_NAMES.fullmatch(name.split(".", 1)[0])
+        or _RESERVED_NAMES.fullmatch(name.split(".", 1)[0].rstrip(" "))
     ):
         raise ValueError("文件名或知识库名包含非法字符")
     return name

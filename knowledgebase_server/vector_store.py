@@ -163,6 +163,9 @@ def _connect(index: Path, *, readonly: bool = False):
         raise
     with closing(connection) as db:
         db.row_factory = sqlite3.Row
+        if not readonly:
+            db.execute("PRAGMA busy_timeout = 15000")
+            db.execute("PRAGMA journal_mode = WAL")
         yield db
 
 
@@ -724,7 +727,15 @@ def _search(
         # independent [0, 1] evidence for the relevance gate.
         coverage = 0.0
         if i in lexical:
-            coverage = len(query_terms.intersection(json.loads(row["term_frequency"]))) / len(query_terms)
+            doc_terms = json.loads(row["term_frequency"])
+            coverage = len(query_terms.intersection(doc_terms)) / len(query_terms)
+            # In bilingual queries (e.g. Chinese sentence + English keyword), avoid
+            # diluting the English keyword against dozens of Chinese n-grams.
+            ascii_terms = {t for t in query_terms if t.isascii() and len(t) >= 3}
+            cjk_terms = {t for t in query_terms if not t.isascii()}
+            if ascii_terms and cjk_terms:
+                ascii_cov = len(ascii_terms.intersection(doc_terms)) / len(ascii_terms)
+                coverage = max(coverage, ascii_cov)
         vector_evidence = max(0.0, vectors.get(i, 0.0) - cosine_floor) / max(0.05, 1.0 - cosine_floor)
         relevance = max(coverage, vector_evidence)
         if min_relevance is not None and relevance < min_relevance:

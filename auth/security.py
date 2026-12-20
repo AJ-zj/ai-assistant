@@ -76,7 +76,12 @@ def check_password(password: str, encoded: str) -> bool:
 
 def issue_token(identity: Identity) -> dict:
     now = datetime.now(timezone.utc)
-    minutes = min(120, max(1, int(get_env("JWT_EXPIRE_MINUTES", "120"))))
+    raw_minutes = get_env("JWT_EXPIRE_MINUTES", "120") or "120"
+    try:
+        parsed_minutes = int(raw_minutes)
+    except ValueError:
+        parsed_minutes = 120
+    minutes = min(120, max(1, parsed_minutes))
     token = jwt.encode({
         "sub": identity.user_id, "role": identity.role, "iat": now,
         "exp": now + timedelta(minutes=minutes), "jti": uuid4().hex,
@@ -105,7 +110,12 @@ def authenticate(request: Request) -> Identity | None:
                    WHERE k.key_hash=? AND k.revoked=0 AND u.disabled=0""", (digest(key),)
             ).fetchone()
             if row:
-                db.execute(f"UPDATE api_keys SET last_used_at={TIMESTAMP} WHERE id=?", (row["key_id"],))
+                # Throttle last_used_at writes so read-only API-key calls avoid global write-lock contention.
+                db.execute(
+                    f"""UPDATE api_keys SET last_used_at={TIMESTAMP}
+                        WHERE id=? AND (last_used_at IS NULL OR julianday('now') - julianday(last_used_at) > 1.0/1440)""",
+                    (row["key_id"],),
+                )
         else:
             scheme, _, token = authorization.partition(" ")
             if scheme.lower() != "bearer" or not token:

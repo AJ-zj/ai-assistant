@@ -26,8 +26,12 @@ def _legacy_folders(root, *, indexes, owners, libraries, first_run):
                 first_run and name in libraries and name not in owners
             )
         else:
-            # A user directory contains only KB directories. A legacy KB contains files.
-            legacy = name not in owners or any(child.is_file() for child in source.iterdir())
+            # A user directory contains only KB directories. Ignore stray OS metadata files.
+            _ignored = {"desktop.ini", "thumbs.db"}
+            legacy = name not in owners or any(
+                child.is_file() and not child.name.startswith(".") and child.name.casefold() not in _ignored
+                for child in source.iterdir()
+            )
         if not legacy:
             continue
         if name in owners and any(child.is_dir() for child in source.iterdir()):

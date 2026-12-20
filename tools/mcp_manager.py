@@ -38,12 +38,18 @@ class _PublicMCPTransport(mcp_http.AsyncHTTPTransport):
     async def handle_async_request(self, request):
         url = _parse_url(str(request.url))
         addresses = await to_thread.run_sync(_resolve_url, url, monotonic() + MCP_TIMEOUT_SECONDS)
-        pinned = mcp_http.Request(
-            request.method, request.url.copy_with(host=addresses[0]), headers=request.headers,
-            stream=request.stream,
-            extensions={**request.extensions, "sni_hostname": url.raw_host.decode("ascii")},
-        )
-        return await super().handle_async_request(pinned)
+        last_error = None
+        for address in addresses:
+            pinned = mcp_http.Request(
+                request.method, request.url.copy_with(host=address), headers=request.headers,
+                stream=request.stream,
+                extensions={**request.extensions, "sni_hostname": url.raw_host.decode("ascii")},
+            )
+            try:
+                return await super().handle_async_request(pinned)
+            except (mcp_http.ConnectError, mcp_http.ConnectTimeout) as exc:
+                last_error = exc
+        raise last_error
 
 
 def _public_client(headers=None, timeout=None, auth=None):

@@ -124,7 +124,14 @@ class KnowledgeSearch:
                     pool.submit(copy_context().run, retrieve, text, k=12, rerank=False, min_relevance=0.0)
                     for text in search_queries
                 ]
-                candidates = [hit for task in pending for hit in task.result()]
+                per_query = [task.result() for task in pending]
+            # Round-robin interleave so high-volume hits from one sub-query do not starve another.
+            candidates = []
+            max_len = max((len(group) for group in per_query), default=0)
+            for idx in range(max_len):
+                for group in per_query:
+                    if idx < len(group):
+                        candidates.append(group[idx])
             results = rerank_hits(
                 query, candidates, k=4, online=self._online_rerank, alternate_queries=search_queries[1:],
                 min_relevance=min_relevance,

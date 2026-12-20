@@ -45,7 +45,11 @@ _PROJECT = re.compile(
     r"|(?:(?:my|our|the)\s+)?(?:project\s+(?:codename|name|stack|environment)"
     r"|tech\s+stack\b|(?:dev|runtime)\s+environment\b))", re.I,
 )
-_NEGATION = re.compile(r"不(?:要|能|用|喜欢|允许)|禁止|从不|\b(?:never|not|no|[a-z]+n't)\b", re.I)
+_NEGATION = re.compile(
+    r"不(?:要|能|用|喜欢|允许)|禁止|从不|别|勿|拒绝|无|未"
+    r"|\b(?:never|not|no|avoid|disable[sd]?|forbid(?:den)?|stop|without|[a-z]+n't)\b",
+    re.I,
+)
 _QUESTION = re.compile(
     r"(?:[?？][。.!！;；]*$|(?:是|为|叫|喜欢|偏好|习惯|希望)\s*(?:什么|哪(?:个|种|些)|多少|谁)"
     r"|(?:吗|么)[。.!！;；\s]*$|(?:^|\b(?:is|are)\s+)(?:what|which|who|where|when|whether|why|how)\b)",
@@ -376,7 +380,7 @@ class MemoryManager:
                     )
                     action = "created"
                 else:
-                    if blob is None and content == match["content"]:
+                    if blob is None and normalized == _normalized(match["content"]):
                         blob = match["embedding_blob"]
                     row = repository.update_item(
                         db, match["id"], timestamp, reinforce=True,

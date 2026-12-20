@@ -147,7 +147,10 @@ def _exchanges(messages: list) -> list[list]:
     for message in messages:
         if isinstance(message, ToolMessage) and groups:
             owner = groups[-1][0]
-            if isinstance(owner, AIMessage) and any(call["id"] == message.tool_call_id for call in owner.tool_calls):
+            if isinstance(owner, AIMessage) and any(
+                call.get("id") is not None and call.get("id") == message.tool_call_id
+                for call in owner.tool_calls
+            ):
                 groups[-1].append(message)
                 continue
         groups.append([message])
@@ -188,7 +191,32 @@ def _summary(older: list, budget: int, label: str = SUMMARY_LABEL) -> HumanMessa
                 break
         if excerpts:
             queue.append(excerpts)
-    return HumanMessage(content="\n".join(lines))
+    return HumanMessage(content="\n".join(lines)) if len(lines) > 1 else None
+
+
+def _clip_content(content, char_limit: int, token_limit: int):
+    if isinstance(content, list):
+        kept = []
+        remaining_tokens = max(0, token_limit)
+        for block in content:
+            if isinstance(block, str):
+                text = _clip(block, char_limit, remaining_tokens)
+                kept.append(text)
+                remaining_tokens = max(0, remaining_tokens - estimate_tokens(text))
+            elif isinstance(block, dict) and block.get("type") == "text":
+                text = _clip(str(block.get("text", "")), char_limit, remaining_tokens)
+                kept.append({**block, "text": text})
+                remaining_tokens = max(0, remaining_tokens - estimate_tokens(text))
+            elif isinstance(block, dict) and block.get("type") == "image_url":
+                if remaining_tokens >= 32:
+                    kept.append(block)
+                    remaining_tokens -= 32
+                else:
+                    kept.append({"type": "text", "text": "[图片已因上下文预算省略]"})
+            else:
+                kept.append(block)
+        return kept
+    return _clip(_serialize(content), char_limit, token_limit)
 
 
 def _keep_last_exchange(group: list, budget: int) -> tuple[list, int]:
@@ -200,7 +228,13 @@ def _keep_last_exchange(group: list, budget: int) -> tuple[list, int]:
         content_budget = budget - _message_tokens(empty)
         if content_budget < 0:
             return [], 1
-        content = _clip(_serialize(message.content), 24_000, content_budget)
+        if isinstance(message.content, list):
+            clipped_content = _clip_content(message.content, 24_000, content_budget)
+            return [message.model_copy(update={"content": clipped_content})], 0
+        raw_content = _serialize(message.content)
+        content = _clip(raw_content, 24_000, content_budget)
+        if raw_content.strip() and not content.strip():
+            return [], 1
         return [message.model_copy(update={"content": content})], 0
     summary = _summary(group, budget, label="[近期工具结果]")
     return ([summary] if summary else []), len(group)
@@ -245,17 +279,20 @@ def assemble_and_compact_messages(
 
     before = sum(map(_message_tokens, system + history))
     clipped = []
+    tool_clipped = False
     for message in history:
         if isinstance(message, ToolMessage):
             original = _serialize(message.content)
             content = _clip(original, tool_output_char_limit, tool_output_token_limit)
             if content != original:
                 message = message.model_copy(update={"content": content})
+                tool_clipped = True
         clipped.append(message)
+    after_clip = sum(map(_message_tokens, system + clipped))
 
     dropped = 0
-    compacted = False
-    if before > context_budget_tokens:
+    compacted = tool_clipped
+    if after_clip > context_budget_tokens:
         system_cost = sum(map(_message_tokens, system))
         if system_cost > context_budget_tokens // 2:
             instructions = "\n\n".join(_serialize(message.content) for message in base_system)
@@ -292,12 +329,30 @@ def assemble_and_compact_messages(
                     older_groups.append(group)
                     recent_cost -= sum(map(_message_tokens, group))
                 if recent_cost + anchor_cost > available and anchor_cost > available // 2:
-                    anchor, _ = _keep_last_exchange(anchor, available // 2)
+                    anchor, anchor_replaced = _keep_last_exchange(anchor, available // 2)
+                    dropped += anchor_replaced
                     anchor_cost = sum(map(_message_tokens, anchor))
                 available -= anchor_cost
         older = [message for group in older_groups for message in group]
-        dropped = len(older)
+        dropped += len(older)
         recent = [message for group in kept_groups for message in group]
+        # Drop orphaned ToolMessages whose matching AIMessage(tool_calls) was compacted away.
+        valid_call_ids = {
+            call.get("id")
+            for msg in anchor + recent
+            if isinstance(msg, AIMessage)
+            for call in (msg.tool_calls or ())
+            if call.get("id") is not None
+        }
+        filtered_recent = []
+        for msg in recent:
+            if isinstance(msg, ToolMessage) and msg.tool_call_id not in valid_call_ids:
+                older.append(msg)
+                dropped += 1
+                continue
+            filtered_recent.append(msg)
+        recent = filtered_recent
+        recent_cost = sum(map(_message_tokens, recent))
         if recent_cost > available:
             reserved = min(available // 5, 100) if older else 0
             recent, replaced = _keep_last_exchange(recent, available - reserved)

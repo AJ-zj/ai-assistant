@@ -76,7 +76,8 @@ def should_parse(path: Path) -> bool:
 def _cache_path(pdf: Path, suffix: str) -> Path:
     root = Path(get_env("MINERU_CACHE_DIR") or Path(FILE_STORAGE_DIR) / ".mineru_cache")
     root.mkdir(parents=True, exist_ok=True)
-    key = hashlib.sha256(pdf.read_bytes()).hexdigest()
+    with pdf.open("rb") as handle:
+        key = hashlib.file_digest(handle, "sha256").hexdigest()
     return root / f"{key}{suffix}"
 
 
@@ -251,13 +252,17 @@ def parse_pdf(path: Path, metadata: dict) -> list[Document] | None:
     mode = get_env("MINERU_MODE", "local") or "local"
     suffix = _suffix(mode)
     cache = _cache_path(path, suffix)
-    output = cache
+    cache.parent.mkdir(parents=True, exist_ok=True)
     if not cache.is_file():
-        with tempfile.TemporaryDirectory(prefix=".mineru-") as directory:
-            produced = Path(directory) / f"result{suffix}"
-            if not _run(path, produced, mode):
-                return None
-            produced.replace(cache)
+        try:
+            with tempfile.TemporaryDirectory(prefix=".mineru-", dir=cache.parent) as directory:
+                produced = Path(directory) / f"result{suffix}"
+                if not _run(path, produced, mode):
+                    return None
+                produced.replace(cache)
+        except OSError as exc:
+            logger.warning("MinerU 缓存写入失败，回退 PyMuPDF（%s）", type(exc).__name__)
+            return None
     try:
         if suffix == ".md":
             documents = _documents_from_markdown(

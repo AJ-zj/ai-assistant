@@ -184,42 +184,71 @@ def rebuild_kb(kb_name: str, db: Db):
     directory = _files_path(kb_name)
     staging_root = safe_child_path(FILE_STORAGE_DIR, current_owner())
     staging_root.mkdir(parents=True, exist_ok=True)
+    # Read document snapshot and perform slow parsing/OCR/embedding outside the SQLite write lock.
+    documents = db.execute(
+        """SELECT filename, file_size, file_hash, chunk_size, overlap
+           FROM kb_documents WHERE owner_id=? AND kb_name=? ORDER BY filename""",
+        (current_owner(), kb_name),
+    ).fetchall()
+    prepared = []
+    for document in documents:
+        filename = document["filename"]
+        try:
+            destination = _file_destination(directory, filename)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="文件名称冲突，无法重建索引") from exc
+        chunk_size, overlap = document["chunk_size"], document["overlap"]
+        if not destination.is_file() or destination.is_symlink():
+            prepared.append((document, filename, None, None, None))
+            continue
+        file_size = destination.stat().st_size
+        if file_size > 50 * 1024 * 1024:
+            raise HTTPException(status_code=413, detail=f"文件超过 50 MiB 上限：{filename}")
+        content = destination.read_bytes()
+        validate_document(filename, content)
+        digest = hashlib.sha256(content).hexdigest()
+        with TemporaryDirectory(prefix=".rebuild-", dir=staging_root) as temporary:
+            staged = Path(temporary) / filename
+            staged.write_bytes(content)
+            rows = _parse_upload(staged, filename, chunk_size, overlap)
+        prepared.append((document, filename, len(content), digest, rows))
+
     rebuilt, missing = [], []
     with _index_transaction(db, kb_name, 400):
-        documents = db.execute(
-            """SELECT filename, file_size, file_hash, chunk_size, overlap
-               FROM kb_documents WHERE owner_id=? AND kb_name=? ORDER BY filename""",
-            (current_owner(), kb_name),
-        ).fetchall()
+        # Re-read current documents inside the write lock so concurrently deleted or
+        # replaced documents are never resurrected from stale pre-parsed snapshots.
+        current_docs = {
+            row["filename"]: row
+            for row in db.execute(
+                """SELECT filename, file_size, file_hash, chunk_size, overlap
+                   FROM kb_documents WHERE owner_id=? AND kb_name=? ORDER BY filename""",
+                (current_owner(), kb_name),
+            ).fetchall()
+        }
         # Force a fresh vec0 index even when its old readiness flag survived damage.
         db.execute("UPDATE kb_index.chunks_vec_state SET ready=0")
-        for document in documents:
-            filename = document["filename"]
-            try:
-                destination = _file_destination(directory, filename)
-            except ValueError as exc:
-                raise HTTPException(status_code=400, detail="文件名称冲突，无法重建索引") from exc
-            chunk_size, overlap = document["chunk_size"], document["overlap"]
-            if not destination.is_file() or destination.is_symlink():
+        for document, filename, size, digest, rows in prepared:
+            live = current_docs.get(filename)
+            if live is None:
+                continue
+            if (live["file_hash"], live["chunk_size"], live["overlap"]) != (
+                document["file_hash"], document["chunk_size"], document["overlap"]
+            ):
+                continue
+            chunk_size, overlap = live["chunk_size"], live["overlap"]
+            if rows is None:
                 replace_attached_source(db, filename, [])
                 upsert_kb_document(
-                    db, kb_name, filename, file_size=document["file_size"],
-                    file_hash=document["file_hash"], chunk_count=0,
+                    db, kb_name, filename, file_size=live["file_size"],
+                    file_hash=live["file_hash"], chunk_count=0,
                     chunk_size=chunk_size, overlap=overlap,
                 )
                 missing.append(filename)
                 continue
-            content = destination.read_bytes()
-            validate_document(filename, content)
-            digest = hashlib.sha256(content).hexdigest()
-            with TemporaryDirectory(prefix=".rebuild-", dir=staging_root) as temporary:
-                staged = Path(temporary) / filename
-                staged.write_bytes(content)
-                rows = _parse_upload(staged, filename, chunk_size, overlap)
             replace_attached_source(db, filename, rows)
             # upsert deliberately does not touch allowed_users_json.
             upsert_kb_document(
-                db, kb_name, filename, file_size=len(content), file_hash=digest,
+                db, kb_name, filename, file_size=size, file_hash=digest,
                 chunk_count=len(rows), chunk_size=chunk_size, overlap=overlap,
             )
             rebuilt.append(filename)
@@ -248,7 +277,7 @@ def preview_chunks(
     filename: str,
     db: Db,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
-    offset: Annotated[int, Query(ge=0)] = 0,
+    offset: Annotated[int, Query(ge=0, le=2**63 - 1)] = 0,
 ):
     _require_kb(db, kb_name)
     document = get_kb_document(db, kb_name, filename)
@@ -365,7 +394,7 @@ def upload_docs(
     _require_kb(db, kb_name, 400)
     try:
         acl = DocumentACL(allowed_users=json.loads(allowed_users_json)) if allowed_users_json is not None else None
-    except ValueError as exc:
+    except (ValueError, RecursionError) as exc:
         raise HTTPException(status_code=422, detail="文档权限必须是用户 ID 数组") from exc
     if chunk_size and overlap >= chunk_size:
         raise HTTPException(status_code=422, detail="重叠长度必须小于切片长度")

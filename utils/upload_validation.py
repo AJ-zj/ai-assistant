@@ -102,6 +102,17 @@ def _valid_office(content: bytes, suffix: str) -> bool:
             if any(archive.getinfo(path).file_size > 4 * 1024 * 1024
                    for path in ("[Content_Types].xml", "_rels/.rels")):
                 return False
+            # Measure actual decompressed bytes instead of trusting spoofable ZIP header sizes.
+            budget = 4 * MAX_FILE_BYTES
+            consumed = 0
+            for part in parts:
+                if part.is_dir():
+                    continue
+                with archive.open(part) as stream:
+                    while chunk := stream.read(65536):
+                        consumed += len(chunk)
+                        if consumed > budget:
+                            return False
             types = ElementTree.fromstring(archive.read("[Content_Types].xml"))
             rels = ElementTree.fromstring(archive.read("_rels/.rels"))
             has_type = any(

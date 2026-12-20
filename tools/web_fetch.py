@@ -21,7 +21,11 @@ _BODY_LIMIT = 2_000_000
 _TEXT_LIMIT = 8_000
 _HTML_TYPES = {"text/html", "application/xhtml+xml"}
 _REDIRECTS = {301, 302, 303, 307, 308}
-_DNS = ThreadPoolExecutor(max_workers=4, thread_name_prefix="web-fetch-dns")
+_DNS = ThreadPoolExecutor(max_workers=8, thread_name_prefix="web-fetch-dns")
+_DNS_LOCK = BoundedSemaphore(1)
+_INFLIGHT_DNS_HOSTS: dict[str, int] = {}
+_DNS_HOST_LIMIT = 2
+_DNS_TOTAL_LIMIT = 6
 _BROWSERS = BoundedSemaphore(2)
 _TRANSLATED_NETWORKS = tuple(ipaddress.IPv6Network(network) for network in (
     "64:ff9b::/96", "64:ff9b:1::/48", "2001::/32", "2002::/16",
@@ -85,9 +89,30 @@ def _public_ip(value: str) -> str:
 
 
 def _resolve_url(url: httpx.URL, deadline: float) -> tuple[str, ...]:
+    host = url.raw_host.decode("ascii")
     port = url.port or (443 if url.scheme == "https" else 80)
     timeout = _remaining(deadline)
-    resolves = _DNS.submit(socket.getaddrinfo, url.raw_host.decode("ascii"), port, type=socket.SOCK_STREAM)
+    with _DNS_LOCK:
+        host_count = _INFLIGHT_DNS_HOSTS.get(host, 0)
+        total_count = sum(_INFLIGHT_DNS_HOSTS.values())
+        if host_count >= _DNS_HOST_LIMIT or total_count >= _DNS_TOTAL_LIMIT:
+            raise ValueError("DNS 解析请求过于繁忙，请稍后重试")
+        _INFLIGHT_DNS_HOSTS[host] = host_count + 1
+
+    def _release(_future=None):
+        with _DNS_LOCK:
+            left = _INFLIGHT_DNS_HOSTS.get(host, 1) - 1
+            if left <= 0:
+                _INFLIGHT_DNS_HOSTS.pop(host, None)
+            else:
+                _INFLIGHT_DNS_HOSTS[host] = left
+
+    try:
+        resolves = _DNS.submit(socket.getaddrinfo, host, port, type=socket.SOCK_STREAM)
+    except Exception:
+        _release()
+        raise
+    resolves.add_done_callback(_release)
     try:
         records = resolves.result(timeout=timeout)
     except TimeoutError:
@@ -370,5 +395,6 @@ def _tool_func(url: str, use_browser: bool = False):
 web_fetch_tool = StructuredTool.from_function(
     func=_tool_func, name="web_fetch", description="读取指定公开网页的正文和引用，支持 JavaScript 渲染",
     args_schema=WebFetchInput, response_format="content_and_artifact",
+    metadata={"risk": "low", "read_only": True, "approval_policy": "auto"},
     handle_tool_error=True, handle_validation_error=True,
 )

@@ -44,18 +44,20 @@ def _require_admin():
         raise HTTPException(403, "需要管理员权限")
 
 
-def _add_user(db, body, first):
+def _add_user(db, body, first, password_hash: str):
     if db.execute("SELECT 1 FROM users WHERE username=?", (body.username,)).fetchone():
         raise HTTPException(409, "用户名已存在")
     identity = Identity("default" if first else uuid4().hex, body.username, "admin" if first else "user")
     db.execute(f"""INSERT INTO users(user_id, username, password_hash, role, created_at)
                    VALUES (?, ?, ?, ?, {TIMESTAMP})""",
-               (identity.user_id, identity.username, hash_password(body.password), identity.role))
+               (identity.user_id, identity.username, password_hash, identity.role))
     return identity
 
 
 @router.post("/register")
 def register(body: Registration):
+    # Compute slow PBKDF2 hash outside the global SQLite write lock.
+    password_hash = hash_password(body.password)
     with connect_db() as db:
         db.execute("BEGIN IMMEDIATE")
         first = db.execute("SELECT 1 FROM users LIMIT 1").fetchone() is None
@@ -67,7 +69,7 @@ def register(body: Registration):
             if invite is None:
                 record(db, "register", "user", status="denied")
                 return JSONResponse({"detail": "需要有效的一次性邀请码"}, status_code=403)
-        identity = _add_user(db, body, first)
+        identity = _add_user(db, body, first, password_hash)
         if body.invite_code:
             db.execute("UPDATE invite_codes SET used_by=? WHERE code_hash=?", (identity.user_id, code_hash))
         record(db, "register", "user", identity.user_id, actor=identity.user_id)
@@ -77,9 +79,10 @@ def register(body: Registration):
 @router.post("/users", status_code=201)
 def create_user(body: NewUser):
     _require_admin()
+    password_hash = hash_password(body.password)
     with connect_db() as db:
         db.execute("BEGIN IMMEDIATE")
-        identity = _add_user(db, body, not db.execute("SELECT 1 FROM users LIMIT 1").fetchone())
+        identity = _add_user(db, body, not db.execute("SELECT 1 FROM users LIMIT 1").fetchone(), password_hash)
         record(db, "register", "user", identity.user_id)
     return identity.public()
 
@@ -129,9 +132,14 @@ def login(body: Credentials):
             if until:
                 return _locked(until, now)
             return JSONResponse({"detail": "用户名或密码错误"}, status_code=401)
+        # Re-read the user row inside the write transaction to catch concurrent disable/role/password changes.
+        fresh = db.execute("SELECT username, role, password_hash, disabled FROM users WHERE user_id=?", (actor,)).fetchone()
+        if not fresh or fresh["disabled"] or fresh["password_hash"] != row["password_hash"]:
+            record(db, "login", "user", status="failure", actor=actor)
+            return JSONResponse({"detail": "用户名或密码错误"}, status_code=401)
         db.execute("DELETE FROM login_attempts WHERE bucket=?", (bucket,))
         record(db, "login", "user", actor=actor)
-        return issue_token(Identity(actor, row["username"], row["role"]))
+        return issue_token(Identity(actor, fresh["username"], fresh["role"]))
 
 
 @router.get("/me")
@@ -189,7 +197,7 @@ def revoke_key(key_id: str):
 
 @audit_router.get("/logs")
 def list_audit(action: str | None = Query(None, max_length=100),
-               limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0)):
+               limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0, le=2**63 - 1)):
     identity = current_identity()
     with connect_db() as db:
         rows = db.execute("""SELECT * FROM audit_logs WHERE (?='admin' OR user_id=?)

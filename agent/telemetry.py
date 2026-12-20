@@ -153,7 +153,7 @@ class TurnTrace:
         tools = []
         for child in children:
             name, attributes = child.entry["name"], child.entry["attributes"]
-            if name == "sterlet.llm" and "usage_source" in attributes:
+            if name in {"sterlet.llm", "sterlet.deep.synthesizer"} and "usage_source" in attributes:
                 usage = merge_usage(usage, {
                     **{key: attributes[key] for key in TOKEN_FIELDS},
                     "source": attributes["usage_source"],
@@ -188,9 +188,9 @@ def span(name: str, **attributes):
     parent = _ACTIVE_SPAN.get()
     turn = parent.turn if parent is not None else None
     child = _RecordedSpan(name, turn, parent.entry["span_id"] if parent is not None else None)
-    for key, value in attributes.items():
-        child.set_attribute(key, value)
     try:
+        for key, value in attributes.items():
+            child.set_attribute(key, value)
         with child.activate():
             yield child
     except BaseException:
