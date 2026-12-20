@@ -91,6 +91,7 @@ export function initChat({api, accountFetch, el, icon, openDialog, notify, copyT
   const exportButton = byId('chat-export');
   const scopeSelect = byId('kb-scope');
   const approvalMode = byId('approval-mode');
+  const agentModeSelect = byId('agent-mode');
   const settingsButton = byId('model-settings');
   const feed = byId('chat-feed');
   const welcome = byId('chat-welcome');
@@ -700,6 +701,7 @@ export function initChat({api, accountFetch, el, icon, openDialog, notify, copyT
       role: 'assistant', citations: references,
       get content() { return text; },
       get tools_used() { return finishedTools.length ? finishedTools : usedTools; },
+      get telemetry() { return telemetry; },
     });
     node.setAttribute('aria-label', 'Sterlet AI 回答');
     const avatar = el('div', 'assistant-avatar');
@@ -727,6 +729,22 @@ export function initChat({api, accountFetch, el, icon, openDialog, notify, copyT
     const memoryList = el('ul', 'recalled-memory-list');
     memories.append(memorySummary, memoryList);
 
+    const deepPanel = el('details', 'agent-trace deep-research-panel');
+    deepPanel.hidden = true;
+    const deepSummary = el('summary', 'trace-summary');
+    const deepTitle = el('span', '', 'DeepAgent 研究过程');
+    const deepBadge = el('span', 'trace-count');
+    deepSummary.append(icon('layers'), deepTitle, deepBadge, icon('chevron-down'));
+    const deepBody = el('div', 'deep-research-body');
+    const deepPlanBox = el('div', 'deep-plan-box');
+    deepPlanBox.hidden = true;
+    const deepFilesBox = el('div', 'deep-files-box');
+    deepFilesBox.hidden = true;
+    const deepVerifyBox = el('div', 'deep-verify-box');
+    deepVerifyBox.hidden = true;
+    deepBody.append(deepPlanBox, deepFilesBox, deepVerifyBox);
+    deepPanel.append(deepSummary, deepBody);
+
     const trace = el('details', 'agent-trace');
     trace.hidden = true;
     const traceSummary = el('summary', 'trace-summary');
@@ -746,7 +764,7 @@ export function initChat({api, accountFetch, el, icon, openDialog, notify, copyT
     sources.append(sourcesTitle, citations);
     const footer = el('footer', 'assistant-footer');
     footer.hidden = true;
-    content.append(heading, compaction, memories, trace, approval, body, media, sources, footer);
+    content.append(heading, compaction, memories, deepPanel, trace, approval, body, media, sources, footer);
     node.append(avatar, content);
 
     function renderText() {
@@ -941,9 +959,20 @@ export function initChat({api, accountFetch, el, icon, openDialog, notify, copyT
         [telemetry.llm_calls, 'LLM', '轮'],
         [telemetry.tool_calls, '工具', '次'],
         [telemetry.approvals_requested > 0 ? telemetry.approvals_requested : null, '审批', '次'],
+        [telemetry.plan_tasks > 0 ? telemetry.plan_tasks : null, '子任务', '个'],
+        [telemetry.scratchpad_files > 0 ? telemetry.scratchpad_files : null, '草稿', '份'],
       ];
+      if (telemetry.mode === 'deep') {
+        items.push(el('span', 'reply-telemetry', '深度研究'));
+      }
       for (const [count, label, unit] of counts) {
         if (Number.isFinite(count)) items.push(el('span', 'reply-telemetry', `${label} ${count} ${unit}`));
+      }
+      if (telemetry.verification) {
+        const label = telemetry.verification.passed
+          ? '核验通过'
+          : (telemetry.verification.action === 'sanitized' ? '引用已净化' : '核验复查');
+        items.push(el('span', 'reply-telemetry', label));
       }
       const usage = formatTokenUsage(telemetry.usage);
       if (usage) items.push(el('span', 'reply-telemetry reply-usage', usage));
@@ -969,6 +998,128 @@ export function initChat({api, accountFetch, el, icon, openDialog, notify, copyT
       footer.hidden = !items.length;
     }
 
+    const ISSUE_LABELS = {
+      invalid_citation_mark: '非法引用标号',
+      ungrounded_kb_claim: '未检索妄断',
+      entity_substitution: '实体偷换',
+      numeric_mismatch: '数值无依据',
+    };
+
+    function formatBytes(value) {
+      if (!Number.isFinite(value)) return '';
+      if (value < 1024) return `${value} B`;
+      return `${(value / 1024).toFixed(1)} KB`;
+    }
+
+    async function openScratchpadFile(file) {
+      const sessionId = selected?.session_id;
+      if (!sessionId || !file?.name) {
+        notify('当前会话尚未保存，暂时无法预览草稿。', 'error');
+        return;
+      }
+      const loading = el('p', 'scratchpad-loading', `正在读取 ${file.name}…`);
+      const dialogBody = el('div', 'scratchpad-dialog-body');
+      dialogBody.append(loading);
+      openDialog({title: `草稿预览 · ${file.name}`, content: dialogBody, className: 'preview-dialog'});
+      try {
+        const res = await accountFetch(`/chat/sessions/${encodeURIComponent(sessionId)}/scratchpad/${encodeURIComponent(file.name)}`);
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.detail || `读取失败（${res.status}）`);
+        const meta = el('p', 'scratchpad-meta', `${data.name} · ${formatBytes(data.bytes)}${data.truncated ? ' · 已截断' : ''}`);
+        const pre = el('pre', 'scratchpad-preview', data.content || '（空文件）');
+        dialogBody.replaceChildren(meta, pre);
+      } catch (error) {
+        dialogBody.replaceChildren(el('p', 'chat-form-error', error.message || '无法读取草稿文件'));
+      }
+    }
+
+    function renderDeepPanel() {
+      const plan = telemetry.research_plan;
+      const files = Array.isArray(telemetry.scratchpad_list) ? telemetry.scratchpad_list : [];
+      const verification = telemetry.verification;
+      const hasPlan = Boolean(plan && ((Array.isArray(plan.tasks) && plan.tasks.length) || plan.summary));
+      const hasFiles = files.length > 0;
+      const hasVerify = Boolean(verification);
+      if (!hasPlan && !hasFiles && !hasVerify) {
+        deepPanel.hidden = true;
+        return;
+      }
+      deepPanel.hidden = false;
+      const taskCount = Array.isArray(plan?.tasks) ? plan.tasks.length : 0;
+      const badgeParts = [];
+      if (taskCount) badgeParts.push(`${taskCount} 子任务`);
+      if (hasFiles) badgeParts.push(`${files.length} 草稿`);
+      if (hasVerify) badgeParts.push(verification.passed ? '已通过' : '已复查');
+      deepBadge.textContent = badgeParts.join(' · ');
+
+      if (hasPlan) {
+        deepPlanBox.hidden = false;
+        const heading = el('div', 'deep-section-title', plan.summary || '研究任务拆解');
+        const nodes = [heading];
+        if (taskCount) {
+          const grid = el('div', 'deep-task-grid');
+          for (const task of plan.tasks) {
+            const card = el('div', 'deep-task-card');
+            const top = el('div', 'deep-task-top');
+            top.append(el('code', 'deep-task-id', task.task_id || 't'), el('strong', '', task.title || '子任务'));
+            const toolLabel = task.tool_hint || 'auto';
+            top.append(el('span', 'deep-task-tool', task.kb_name ? `${toolLabel} · ${task.kb_name}` : toolLabel));
+            card.append(top, el('p', 'deep-task-query', task.query || ''));
+            grid.append(card);
+          }
+          nodes.push(grid);
+        }
+        deepPlanBox.replaceChildren(...nodes);
+      } else {
+        deepPlanBox.hidden = true;
+      }
+
+      if (hasFiles) {
+        deepFilesBox.hidden = false;
+        const row = el('div', 'deep-file-list');
+        for (const file of files) {
+          const btn = controlButton('', 'deep-file-chip');
+          btn.setAttribute('aria-haspopup', 'dialog');
+          const label = file.title ? `${file.name}（${file.title}）` : file.name;
+          btn.append(icon('file'), el('span', 'deep-file-name', label));
+          if (Number.isFinite(file.bytes)) btn.append(el('span', 'deep-file-size', formatBytes(file.bytes)));
+          btn.addEventListener('click', () => { void openScratchpadFile(file); });
+          row.append(btn);
+        }
+        deepFilesBox.replaceChildren(el('div', 'deep-section-title', '会话草稿工作区（点击只读预览）'), row);
+      } else {
+        deepFilesBox.hidden = true;
+      }
+
+      if (hasVerify) {
+        deepVerifyBox.hidden = false;
+        const attempt = Number.isFinite(verification.attempt) ? verification.attempt : 0;
+        let label = '核验通过';
+        let tone = 'is-ok';
+        if (verification.action === 'retry') {
+          label = `正在纠偏重试（第 ${attempt} 次）`;
+          tone = 'is-warn';
+        } else if (verification.action === 'sanitized') {
+          label = '引用标号已净化';
+          tone = 'is-warn';
+        } else if (!verification.passed) {
+          label = attempt > 0 ? `纠偏 ${attempt} 次后仍有待核对项` : '核验未通过';
+          tone = 'is-fail';
+        } else if (attempt > 0) {
+          label = `重试纠偏 ${attempt} 次后通过`;
+        }
+        const statusRow = el('div', 'deep-verify-row');
+        statusRow.append(el('span', `deep-verify-badge ${tone}`, label));
+        const issues = Array.isArray(verification.issues) ? verification.issues : [];
+        if (issues.length) {
+          statusRow.append(el('span', 'deep-verify-issues', `问题：${issues.map(code => ISSUE_LABELS[code] || code).join('、')}`));
+        }
+        deepVerifyBox.replaceChildren(el('div', 'deep-section-title', 'Verifier 独立核验'), statusRow);
+      } else {
+        deepVerifyBox.hidden = true;
+      }
+    }
+
     function setTelemetry(value) {
       if (Array.isArray(value?.memories_recalled) && value.memories_recalled !== telemetry.memories_recalled) {
         showMemories(value.memories_recalled);
@@ -977,6 +1128,7 @@ export function initChat({api, accountFetch, el, icon, openDialog, notify, copyT
       if (compaction.hidden && telemetry.context_compacted) {
         showCompaction(telemetry.context_compaction || telemetry);
       }
+      renderDeepPanel();
       renderFooter();
     }
 
@@ -1114,6 +1266,23 @@ export function initChat({api, accountFetch, el, icon, openDialog, notify, copyT
           case 'context_compacted': reply.showCompaction(event); break;
           case 'memories_recalled': reply.setTelemetry({memories_recalled: event.items}); break;
           case 'memory_saved': reply.setTelemetry({memory_saved: event.items}); break;
+          case 'research_plan':
+            reply.setTelemetry({
+              mode: 'deep',
+              plan_tasks: Array.isArray(event.tasks) ? event.tasks.length : 0,
+              research_plan: {needs_research: event.needs_research, summary: event.summary, tasks: event.tasks || []},
+            });
+            if (event.needs_research && event.summary) reply.updateStatus(event.summary);
+            break;
+          case 'scratchpad_updated':
+            reply.setTelemetry({
+              scratchpad_files: Array.isArray(event.files) ? event.files.length : 0,
+              scratchpad_list: Array.isArray(event.files) ? event.files : [],
+            });
+            break;
+          case 'verification':
+            reply.setTelemetry({verification: event});
+            break;
           case 'telemetry': reply.setTelemetry(event.telemetry || event); break;
           case 'approval_required':
             turn.pending = approvalEvent(event, selected?.session_id);
@@ -1200,7 +1369,7 @@ export function initChat({api, accountFetch, el, icon, openDialog, notify, copyT
     const queryFiles = [...files];
     const payload = {
       query: text, session_id: selected?.session_id || null, kb_scope: scope, stream_protocol: 'v2',
-      approval_mode: approvalMode.value, ...model,
+      approval_mode: approvalMode.value, agent_mode: agentModeSelect?.value || 'fast', ...model,
     };
     const reply = assistantMessage();
     const turn = createTurn(reply, payload.kb_scope);

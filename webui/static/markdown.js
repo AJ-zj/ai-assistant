@@ -64,7 +64,7 @@ function renderInline(parent, text, options, depth = 0) {
 }
 
 const headingPattern = /^ {0,3}(#{1,6})\s+(.+?)\s*#*\s*$/u;
-const fencePattern = /^ {0,3}(`{3,}|~{3,})\s*([\w+.-]*)[^\n]*$/u;
+const fencePattern = /^ {0,3}(`{3,}|~{3,})\s*([\w+.-]*)(?:(?<=`{3,}\s*[\w+.-]*)[^`\n]*|[^\n]*)$/u;
 const listPattern = /^(\s*)([-+*]|\d+[.)])\s+(.+)$/u;
 const quotePattern = /^ {0,3}>\s?/u;
 const rulePattern = /^ {0,3}(?:(?:-\s*){3,}|(?:\*\s*){3,}|(?:_\s*){3,})$/u;

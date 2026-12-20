@@ -235,10 +235,11 @@ export function initKnowledge({ api, el, icon, openDialog, notify, onChanged }) 
         notify("知识库已创建");
         await refreshBooks();
         const book = books.find((entry) => entry.kb_name === value);
-        if (book && !view.hidden) openBook(book);
+        if (book && !view.hidden && !selected) openBook(book);
         onChanged();
       } catch (error) {
-        message.textContent = error.message;
+        if (modal.dialog.open) message.textContent = error.message;
+        else notify(error.message, "error");
       } finally {
         submit.disabled = false;
       }
@@ -728,7 +729,7 @@ export function initKnowledge({ api, el, icon, openDialog, notify, onChanged }) 
     content.append(el("p", "kb-muted", filename), notice, chunks, pager);
     const modal = openDialog({ title: "查看切片", content, className: "kb-chunk-dialog" });
     const path = `${knowledgePath(name)}/docs`;
-    const target = Number.isSafeInteger(citation?.chunk_index) ? citation.chunk_index : null;
+    const target = Number.isSafeInteger(citation?.chunk_index) && citation.chunk_index >= 0 ? citation.chunk_index : null;
     let current = Math.floor((target ?? 0) / PAGE_SIZE);
     let pageCount = 1;
     let loading = false;
@@ -745,13 +746,15 @@ export function initKnowledge({ api, el, icon, openDialog, notify, onChanged }) 
           if (!modal.dialog.open) return;
           const source = documents.find(item => item.filename === filename);
           if (!source) {
+            current = 0;
+            pageCount = 1;
             chunks.replaceChildren(status("文件已移除或无权读取，请以原回答的摘要为准。"));
             return;
           }
           chunkCount = source.chunk_count;
         }
         pageCount = Math.max(1, Math.ceil(chunkCount / PAGE_SIZE));
-        current = Math.min(index, pageCount - 1);
+        current = Math.max(0, Math.min(index, pageCount - 1));
         page.textContent = `${current + 1} / ${pageCount}`;
         const offset = current * PAGE_SIZE;
         const result = await api(
@@ -786,7 +789,7 @@ export function initKnowledge({ api, el, icon, openDialog, notify, onChanged }) 
         chunks.replaceChildren(status(error.message, "kb-error"), retry);
       } finally {
         loading = false;
-        previous.disabled = current === 0;
+        previous.disabled = current <= 0;
         next.disabled = current + 1 >= pageCount;
       }
     }

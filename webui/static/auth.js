@@ -139,7 +139,6 @@ function showAudit({api, el, openDialog}) {
     } catch (e) {
       list.replaceChildren(el("p", "account-error", e.message));
       page.textContent = "读取失败";
-      offset = start;
     } finally {
       list.removeAttribute("aria-busy");
       list.scrollTop = 0;
@@ -230,8 +229,11 @@ export function initAccount(shared) {
     form.append(label, create, output);
     content.append(form, list);
     openDialog({title: "API Key 管理", content});
+    let refreshSeq = 0;
     async function refresh() {
+      const seq = ++refreshSeq;
       const {api_keys} = await api("/api/auth/api_keys");
+      if (seq !== refreshSeq) return;
       list.replaceChildren();
       for (const key of api_keys) {
         const row = el("div", "provider-row");
@@ -256,9 +258,14 @@ export function initAccount(shared) {
     }
     form.addEventListener("submit", async event => {
       event.preventDefault();
+      const trimmed = name.value.trim();
+      if (!trimmed) {
+        name.focus();
+        return;
+      }
       create.disabled = true;
       try {
-        const result = await api("/api/auth/api_keys", post({name: name.value.trim()}));
+        const result = await api("/api/auth/api_keys", post({name: trimmed}));
         output.textContent = `请立即复制保存，仅显示一次。 ${result.key}`;
         name.value = "";
         await refresh();

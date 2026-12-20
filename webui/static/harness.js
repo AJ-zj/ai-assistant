@@ -172,7 +172,17 @@ export function initHarness({ api, el, icon, openDialog, notify, formatTokenUsag
   const evaluateStatus = el("p", "sr-only");
   evaluateStatus.setAttribute("role", "status");
   overview.append(runtime, scorecard, evaluateStatus);
-  page.append(overview);
+
+  const ablationActions = actions();
+  const ablationOfflineBtn = button("离线确定性模拟", "btn btn-primary", "ablation-tab-offline");
+  const ablationLiveBtn = button("本地 qwen3:8b 实测", "btn", "ablation-tab-live");
+  ablationActions.append(ablationOfflineBtn, ablationLiveBtn);
+  const ablationPanel = panel("harness-ablation-heading", "DeepAgent 消融对比（fast vs deep）", "activity", ablationActions);
+  const ablationBoard = el("div", "harness-ablation-board");
+  ablationBoard.id = "ablation-board";
+  ablationPanel.append(ablationBoard);
+
+  page.append(overview, ablationPanel);
   view.replaceChildren(page);
 
   function renderCapabilities(data) {
@@ -316,6 +326,8 @@ export function initHarness({ api, el, icon, openDialog, notify, formatTokenUsag
   let report = null;
   let evalRunning = false;
   let summaryRequest = 0;
+  let ablationData = null;
+  let ablationSource = "offline";
 
   function setRegistryBusy(busy) {
     registryBusy = busy;
@@ -721,9 +733,116 @@ export function initHarness({ api, el, icon, openDialog, notify, formatTokenUsag
     }
   });
 
+  function renderAblationBarRow(label, values, maxVal, formatValue) {
+    const group = el("div", "ablation-bar-group");
+    group.append(el("div", "ablation-bar-title", label));
+    for (const [variant, title] of [["fast", "fast"], ["deep_no_verifier", "deep_no_verifier"], ["deep", "deep"]]) {
+      const value = values[variant];
+      const row = el("div", "ablation-bar-row");
+      const track = el("div", "ablation-bar-track");
+      const fill = el("div", `ablation-bar-fill is-${variant}`);
+      const pct = Number.isFinite(value) && maxVal > 0 ? Math.max(0, Math.min(100, (value / maxVal) * 100)) : 0;
+      fill.style.width = `${pct}%`;
+      track.append(fill);
+      row.append(
+        el("code", "ablation-bar-label", title),
+        track,
+        el("span", "ablation-bar-value", Number.isFinite(value) ? formatValue(value) : "—"),
+      );
+      group.append(row);
+    }
+    return group;
+  }
+
+  function renderAblation() {
+    ablationOfflineBtn.className = ablationSource === "offline" ? "btn btn-primary" : "btn";
+    ablationLiveBtn.className = ablationSource === "live_qwen3_8b" ? "btn btn-primary" : "btn";
+    ablationOfflineBtn.setAttribute("aria-pressed", String(ablationSource === "offline"));
+    ablationLiveBtn.setAttribute("aria-pressed", String(ablationSource === "live_qwen3_8b"));
+    const item = ablationData?.[ablationSource];
+    if (!item?.summary) {
+      ablationBoard.replaceChildren(state("暂无消融对比数据", "运行 python -m eval.ablation_eval 生成报告后刷新此页。"));
+      return;
+    }
+    const s = item.summary;
+    const isLive = ablationSource === "live_qwen3_8b";
+    const meta = el("div", "harness-scorecard-heading");
+    const cond = item.conditions ?? {};
+    const sourceBadge = isLive
+      ? `本地 Ollama ${cond.model ?? "qwen3:8b"} · 非云端延迟门禁`
+      : "离线确定性模拟（含真实 BM25 + LangGraph + Guardrails）";
+    meta.append(
+      el("span", `badge ${isLive ? "badge-warning" : "badge-success"}`, sourceBadge),
+      el("span", "harness-muted", `${item.dataset ?? "deep-ablation-v1"} · ${item.case_count ?? "—"} 题`),
+    );
+
+    const maxTokens = Math.max(1, ...["fast", "deep_no_verifier", "deep"].map((k) => s[k]?.avg_tokens ?? 0));
+    const charts = el("div", "ablation-charts");
+    charts.append(
+      renderAblationBarRow("任务完成率", {
+        fast: s.fast?.task_complete_rate,
+        deep_no_verifier: s.deep_no_verifier?.task_complete_rate,
+        deep: s.deep?.task_complete_rate,
+      }, 1, (v) => percentFormatter.format(v)),
+      renderAblationBarRow("目标文件全召回率", {
+        fast: s.fast?.expected_file_recall,
+        deep_no_verifier: s.deep_no_verifier?.expected_file_recall,
+        deep: s.deep?.expected_file_recall,
+      }, 1, (v) => percentFormatter.format(v)),
+      renderAblationBarRow("平均 Token 消耗（越低越省）", {
+        fast: s.fast?.avg_tokens,
+        deep_no_verifier: s.deep_no_verifier?.avg_tokens,
+        deep: s.deep?.avg_tokens,
+      }, maxTokens, (v) => `${Math.round(v)}`),
+    );
+
+    const tbl = table("DeepAgent 消融对比", ["指标", "fast", "deep_no_verifier", "deep"]);
+    const metricRows = [
+      ["任务完成率", "task_complete_rate", (v) => score(v, "任务完成率")],
+      ["目标文件全召回", "expected_file_recall", (v) => score(v, "目标文件全召回")],
+      ["引用合法率", "citation_validity_rate", (v) => score(v, "引用合法率")],
+      ["实体偷换率", "entity_substitution_rate", (v) => el("span", "", Number.isFinite(v) ? percentFormatter.format(v) : "—")],
+      ["数值无依据率", "numeric_mismatch_rate", (v) => el("span", "", Number.isFinite(v) ? percentFormatter.format(v) : "—")],
+      ["拒答准确率", "refusal_accuracy", (v) => score(v, "拒答准确率")],
+      ["平均 Token", "avg_tokens", (v) => el("span", "", Number.isFinite(v) ? String(v) : "—")],
+      ["平均耗时", "avg_latency_ms", (v) => el("span", "", formatDuration(v))],
+      ["Scratchpad 落盘", "total_scratchpad_files", (v) => el("span", "", Number.isFinite(v) ? `${v} 份` : "—")],
+    ];
+    for (const [label, key, render] of metricRows) {
+      if (!["fast", "deep_no_verifier", "deep"].some((v) => Number.isFinite(s[v]?.[key]))) continue;
+      const tr = el("tr");
+      const th = el("th", "", label);
+      th.scope = "row";
+      tr.append(th);
+      for (const variant of ["fast", "deep_no_verifier", "deep"]) {
+        const td = el("td");
+        td.append(render(s[variant]?.[key]));
+        tr.append(td);
+      }
+      tbl.body.append(tr);
+    }
+    const footnote = isLive
+      ? el("p", "harness-muted", "注：本地 qwen3:8b 脚本计 deep 91.67%（仅 ref-02 使用“未存储”未命中当时关键词正则，语义均正确拒答）；云端 DeepSeek-V3 密钥待更新后可补跑线上门禁。")
+      : el("p", "harness-muted", "注：离线数据集新增中文实体偷换与数值篡改专项用例，开启 Verifier 后两项异常率均归 0%。");
+    ablationBoard.replaceChildren(meta, charts, tbl.node, footnote);
+  }
+
+  async function refreshAblation() {
+    if (!ablationData) ablationBoard.replaceChildren(state("正在读取消融报告…", ""));
+    try {
+      ablationData = await api("/api/eval/ablation");
+      renderAblation();
+    } catch (error) {
+      ablationBoard.replaceChildren(state("无法读取消融报告", error.message));
+    }
+  }
+
+  ablationOfflineBtn.addEventListener("click", () => { ablationSource = "offline"; renderAblation(); });
+  ablationLiveBtn.addEventListener("click", () => { ablationSource = "live_qwen3_8b"; renderAblation(); });
+
   addServer.addEventListener("click", () => showServerForm());
   refreshList.addEventListener("click", refreshServers);
   refreshTraceButton.addEventListener("click", refreshTraces);
   renderStatus(null);
-  return { refresh: () => Promise.all([refreshServers(), refreshSummary(), refreshTraces()]), renderStatus };
+  return { refresh: () => Promise.all([refreshServers(), refreshSummary(), refreshTraces(), refreshAblation()]), renderStatus };
 }

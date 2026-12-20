@@ -348,6 +348,19 @@
   accent-color: var(--accent);
 }
 
+.harness-ablation-board { display: grid; gap: 14px; min-inline-size: 0; }
+.ablation-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 12px; }
+.ablation-bar-group { display: grid; gap: 7px; padding: 11px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+.ablation-bar-title { font-size: .85rem; font-weight: 700; color: var(--ink); }
+.ablation-bar-row { display: grid; grid-template-columns: minmax(96px, 118px) minmax(0, 1fr) 52px; align-items: center; gap: 7px; font-size: .78rem; }
+.ablation-bar-label { color: var(--muted); overflow-wrap: anywhere; }
+.ablation-bar-track { block-size: 8px; border-radius: 999px; background: var(--canvas); border: 1px solid var(--line); overflow: hidden; }
+.ablation-bar-fill { block-size: 100%; border-radius: 999px; background: var(--muted); transition: width .25s ease; }
+.ablation-bar-fill.is-fast { background: var(--muted); }
+.ablation-bar-fill.is-deep_no_verifier { background: var(--warning); }
+.ablation-bar-fill.is-deep { background: var(--accent); }
+.ablation-bar-value { text-align: end; font-variant-numeric: tabular-nums; font-weight: 650; }
+
 @media (max-width: 580px) {
   .harness-panel-heading > .harness-actions {
     flex-basis: 100%;

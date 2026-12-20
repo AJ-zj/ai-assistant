@@ -252,8 +252,10 @@ export function initMemory({api, el, openDialog, notify, onChanged}) {
         notify(row ? '记忆已更新' : '记忆已添加', 'success');
         onChanged?.();
         await loadItems();
+        if (document.activeElement === document.body) status.focus({preventScroll: true});
       } catch (error) {
-        errorText.textContent = error.message;
+        if (errorText.isConnected) errorText.textContent = error.message;
+        else notify(error.message, 'error');
       } finally {
         save.disabled = false;
       }
@@ -282,7 +284,8 @@ export function initMemory({api, el, openDialog, notify, onChanged}) {
         await loadItems();
         if (document.activeElement === document.body) status.focus({preventScroll: true});
       } catch (error) {
-        errorText.textContent = error.message;
+        if (errorText.isConnected) errorText.textContent = error.message;
+        else notify(error.message, 'error');
       } finally {
         remove.disabled = false;
       }

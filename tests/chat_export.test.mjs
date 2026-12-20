@@ -40,3 +40,45 @@ test('download names are short, path-safe and compatible with Windows', () => {
   for (const name of ['  ', '..', 'nul', 'CON.txt', 'COM1', 'lpt²']) assert.equal(markdownFilename(name), 'Sterlet 对话.md');
   assert.equal(markdownFilename('📝'.repeat(100)), '📝'.repeat(60) + '.md');
 });
+
+test('Markdown includes DeepAgent plan, scratchpad names, and verification summary without trace_id', () => {
+  const result = sessionMarkdown('深度研报', [
+    {role: 'user', content: '跨库对比'},
+    {
+      role: 'assistant', content: '结论 [1]',
+      telemetry: {
+        trace_id: 'secret-trace-id',
+        mode: 'deep',
+        research_plan: {
+          summary: '拆解为 2 项任务\n<script>',
+          tasks: [{task_id: 't1', title: '查 SLA', tool_hint: 'knowledge_search'}],
+        },
+        scratchpad_list: [{name: 'research_t1.md', bytes: 512}, {name: 'master_index.md', bytes: 256}],
+        verification: {passed: true, attempt: 1, action: 'accepted', issues: []},
+      },
+      citations: [{index: 1, source: 'sla.md', snippet: '99.90%'}],
+    },
+  ]);
+  for (const text of [
+    '#### DeepAgent 研究计划', '拆解为 2 项任务 \\<script\\>', '`t1` 查 SLA (knowledge_search)',
+    '**草稿工作区** research_t1.md、master_index.md', '**Verifier 核验** 重试纠偏 1 次后通过',
+  ]) assert.ok(result.includes(text), text);
+  assert.ok(!result.includes('secret-trace-id'));
+});
+
+test('Markdown export resists backtick code-span breakout, prototype keys, and undefined tool steps', () => {
+  const result = sessionMarkdown(null, [
+    {
+      role: 'assistant', content: 'ok',
+      steps: [{}, {tool: 'knowledge_search'}],
+      telemetry: {
+        research_plan: {tasks: [null, {task_id: 'a`[x](evil)', title: 'T', tool_hint: 'knowledge_search'}]},
+        verification: {passed: false, issues: ['toString', 'constructor', 'numeric_mismatch']},
+      },
+    },
+  ]);
+  assert.ok(result.includes('``a`[x](evil)``'));
+  assert.ok(result.includes('toString、constructor、数值无依据'));
+  assert.ok(!result.includes('[native code]'));
+  assert.ok(result.includes('**调用工具** knowledge_search'));
+});

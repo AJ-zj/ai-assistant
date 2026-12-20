@@ -40,8 +40,25 @@ class OfflineModel:
     def bind_tools(self, tools):
         return self
 
+    def with_structured_output(self, schema):
+        class _Structured:
+            async def ainvoke(self, messages):
+                text = str(messages[-1].content)
+                if "战情室" in text:
+                    return schema(
+                        needs_research=True,
+                        summary="并行检索战情室与复盘规定",
+                        tasks=[{"task_id": "warroom", "title": "战情室规则", "query": "战情室", "tool_hint": "knowledge_search"}],
+                    )
+                return schema(needs_research=False, summary="简单问题直连处理", tasks=[])
+
+        return _Structured()
+
     async def ainvoke(self, messages):
+        joined = "\\n".join(str(m.content) for m in messages)
         last = messages[-1]
+        if "并行深度研究汇总" in joined:
+            return AIMessage(content="战情室与复盘流程见手册 [1]。")
         if isinstance(last, ToolMessage):
             if last.name == "code_interpreter":
                 return AIMessage(content=last.content.splitlines()[0] + " [1] [2]。")
@@ -338,6 +355,32 @@ def _check_demo(page) -> None:
     modal.get_by_role("button", name="关闭").click()
 
 
+def _check_deep_and_ablation(page) -> None:
+    name = "研发与运维规范"
+    page.click("#new-chat")
+    page.locator("#kb-scope").select_option(name)
+    page.locator("#agent-mode").select_option("deep")
+    page.fill("#composer-input", "战情室与复盘流程是什么？")
+    page.click("#composer-submit")
+    panel = page.locator(".deep-research-panel")
+    expect(panel).to_be_visible(timeout=40000)
+    panel.locator("summary").click()
+    expect(panel.locator(".deep-task-card")).to_contain_text("战情室规则")
+    expect(panel.locator(".deep-verify-badge")).to_contain_text("核验通过")
+    panel.locator(".deep-file-chip").filter(has_text="master_index.md").click()
+    dialog = page.locator("dialog[open]")
+    expect(dialog.locator(".scratchpad-preview")).to_contain_text("战情室")
+    dialog.get_by_role("button", name="关闭").click()
+    page.locator("#agent-mode").select_option("fast")
+
+    page.click("#nav-harness")
+    board = page.locator("#ablation-board")
+    expect(board).to_contain_text("离线确定性模拟", timeout=15000)
+    expect(board).to_contain_text("83.3%")
+    page.click("#ablation-tab-live")
+    expect(board).to_contain_text("qwen3:8b")
+
+
 def _check_account_switch_and_pages(page, member_password: str, admin_password: str) -> None:
     for username, password, admin in (
         ("e2e-member", member_password, False), ("e2e-admin", admin_password, True),
@@ -445,6 +488,7 @@ def _run_browser(base: str, document: Path) -> list[str]:
             _check_audit(page)
             _delete_library(page)
             _check_demo(page)
+            _check_deep_and_ablation(page)
             _check_account_switch_and_pages(page, member_password, admin_password)
         except Exception as exc:
             issues.append(f"browser exception: {exc}")
