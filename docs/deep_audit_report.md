@@ -61,4 +61,4 @@
 ## 4. 仍保留的后续演进与未验证项
 
 - `agent/memory_manager.py` `_extract` 对无显式“记住”意图的 `constraint` 策略收紧（需先与既有记忆产品口径对齐，以免影响已确认的自动记忆体验）。
-- **未验证项**：`recorder.js` 的物理麦克风拔出、另存为取消和多标签页 IndexedDB 升级未在真机硬件手动复测；`.github/workflows/ci.yml` 尚未推送到 GitHub 远端触发。
+- **未验证项**：`recorder.js` 的物理麦克风拔出、另存为取消和多标签页 IndexedDB 升级未在真机硬件手动复测；`.github/workflows/ci.yml` 已推送到 GitHub 远端，CI 运行结果以 GitHub Actions 页面为准。
