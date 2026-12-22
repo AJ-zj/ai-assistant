@@ -4,7 +4,7 @@
 
 ## 启动
 
-在项目根目录运行以下命令。本项目按 Python 3.14 环境锁定直接依赖。安装后启动 API。
+在项目根目录运行以下命令。本项目按 Python 3.14 环境锁定直接依赖（CI 使用 Python 3.13）。安装后启动 API。
 
 ```powershell
 python -m pip install -r requirements.txt
